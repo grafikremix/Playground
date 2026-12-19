@@ -193,6 +193,19 @@ export const experiments = [
       },
     ],
   },
+  {
+    slug: 'isometric',
+    title: 'isometric',
+    blurb: 'Spin the slab. Pinch in for the lives inside.',
+    prompt:
+      'Okay, I have an idea, and I\'ve been thinking about this. My next Idea is an isometric world. So think of a square grid, isometric style, that you can spin around and you can zoom in and zoom out to see all the details. Now the details of the world are going to differ depending on the world. So we\'re gonna have like a city with a cityscape and cars and people in the buildings and you can zoom in, zoom out, see people\'s lives that are happening in the buildings. You can look at the streets, you can see people walking on the streets, you can see people driving on. But remember, it\'s an isometric view, so it\'s gonna be limited. Um, so the cars might be driving off or, I don\'t know, you\'re gonna have to think about that. And then there\'s gonna be another world, like a, um, a forest scape with four, dense forest, but then maybe like a mountain and a, a, a waterfall and a, and a, and a river going through the forest with birds and different animals and things like that. And then the last one is gonna be, uh, a space, uh, environment. So you might see like different craters, you might see, uh, um, uh, a spaceship that has landed on the planet. You might see like, uh, a different, a, uh, rover trying to go around. You might see an alien pop up. That\'s my, my idea.\n\nLet\'s do the forest and you could also build the space and the cityscapes as well. The also thing to keep in mind is that you have to create some type of toggle to switch between worlds. So you can see, you can, the user can switch between them.',
+    author: 'Radley',
+    date: '2026-12-19',
+    hint: '',
+    full: true,
+    stillWait: 1100,
+    crop: { x: 0.5, y: 0.44, z: 1.1 },
+  },
 ]
 
 export const specimens = experiments.map((e, i) => ({

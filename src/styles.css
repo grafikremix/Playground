@@ -997,7 +997,9 @@ body.is-full .sb-wrap,
 body.is-full .sb-dock,
 body.is-full .wf-hud button,
 body.is-full .wf-slider,
-body.is-full .wf-hit {
+body.is-full .wf-hit,
+body.is-full .iso-hud button,
+body.is-full .iso-hit {
   pointer-events: auto;
 }
 
@@ -1259,7 +1261,9 @@ body.is-still .start,
 body.is-still .timer,
 body.is-still .hint,
 body.is-still .wf-hud,
-body.is-peek .wf-hud {
+body.is-peek .wf-hud,
+body.is-still .iso-hud,
+body.is-peek .iso-hud {
   display: none !important;
 }
 body.is-still .site { padding: 24px; max-width: 760px; margin: 0 auto; }
@@ -1679,8 +1683,102 @@ body.is-peek .sb-wrap {
   outline-offset: 2px;
 }
 
-body.is-waiting .wf-hud {
+body.is-waiting .wf-hud,
+body.is-waiting .iso-hud {
   visibility: hidden;
   pointer-events: none;
+}
+
+body.is-full .iso-wrap canvas {
+  position: absolute !important;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none !important;
+  touch-action: none;
+}
+
+.iso-hit {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  bottom: 72px;
+  z-index: 10;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+}
+
+.iso-hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  pointer-events: none;
+  isolation: isolate;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+  background: linear-gradient(to top, rgba(2, 5, 12, 0.78), rgba(2, 5, 12, 0));
+}
+
+.iso-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: var(--border-hairline);
+  border-radius: 2px;
+  background: var(--hud-fill);
+  pointer-events: auto;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.iso-world {
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-right: var(--border-hairline);
+  background: transparent;
+  color: var(--hud-ink);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+}
+
+.iso-world:last-child {
+  border-right: 0;
+}
+
+.iso-world.is-on {
+  background: rgba(183, 236, 255, 0.14);
+  color: var(--p-hi);
+}
+
+.iso-world:focus-visible {
+  outline: 1px solid var(--p);
+  outline-offset: -2px;
 }
 
