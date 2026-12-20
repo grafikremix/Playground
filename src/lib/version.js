@@ -26,12 +26,15 @@ export function writeStoredVersion(slug, version) {
 
 export function resolveVersion(slug, { peek = false, still = false, search } = {}) {
   if (peek || still) return 'edit'
+  // A clean open (homepage tile, no ?v=) always starts on Edit. Only an explicit
+  // ?v=original URL keeps Original; a prior Original pick in localStorage must not.
   const fromUrl = parseVersionParam(search)
   if (fromUrl) {
     writeStoredVersion(slug, fromUrl)
     return fromUrl
   }
-  return readStoredVersion(slug) || 'edit'
+  writeStoredVersion(slug, 'edit')
+  return 'edit'
 }
 
 export function setVersionInUrl(version) {

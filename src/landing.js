@@ -146,8 +146,8 @@ grid.innerHTML = [...specimens]
   .map((s) => {
     const src = (ext) => withBase(`experiments/${s.slug}/still.${ext}`)
     return `
-    <li class="tile ${s.featured ? 'tile-feature' : ''}">
-      <span class="num">Idea ${s.idea}</span>
+    <li class="tile ${s.featured ? 'tile-feature' : ''}${s.edit ? ' is-edited' : ''}">
+      <span class="num">Idea ${s.idea}${s.edit ? '<span class="edited-badge">Edited</span>' : ''}</span>
       <a class="tile-hit" href="${withBase(`specimens/${s.slug}.html`)}" draggable="false">
         <div class="still">
           <picture class="still-layer">

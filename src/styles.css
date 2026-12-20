@@ -470,7 +470,11 @@ html.is-js:not(.is-intro-done) .tile:not(.is-in) {
   position: absolute;
   top: 8px;
   left: 10px;
+  right: 10px;
   z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-family: var(--display);
   font-size: 13px;
   letter-spacing: 0.08em;
@@ -478,6 +482,29 @@ html.is-js:not(.is-intro-done) .tile:not(.is-in) {
   line-height: 1;
   pointer-events: none;
   text-shadow: 0 0 10px rgba(183, 236, 255, 0.45);
+}
+
+.edited-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 3px 7px 2px;
+  border: 1px solid rgba(183, 236, 255, 0.22);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--hud-fill) 88%, rgba(183, 236, 255, 0.14));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 0 10px rgba(183, 236, 255, 0.06);
+  color: var(--p-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  text-transform: none;
+  text-shadow: none;
+  white-space: nowrap;
 }
 
 .prompt-text {

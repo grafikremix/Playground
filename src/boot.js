@@ -28,7 +28,7 @@ function creditMarkup(credits) {
 }
 
 function playSwitchMarkup(extraClass = '', label = 'Original / Edit') {
-  const cls = ['play-switch', extraClass].filter(Boolean).join(' ')
+  const cls = ['play-switch', 'is-edit', extraClass].filter(Boolean).join(' ')
   return `<button
     class="${cls}"
     type="button"
