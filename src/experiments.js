@@ -196,15 +196,41 @@ export const experiments = [
   {
     slug: 'isometric',
     title: 'isometric',
-    blurb: 'Spin the slab. Pinch in for the lives inside.',
+    blurb: 'Hold a creature. The land answers.',
     prompt:
-      'Okay, I have an idea, and I\'ve been thinking about this. My next Idea is an isometric world. So think of a square grid, isometric style, that you can spin around and you can zoom in and zoom out to see all the details. Now the details of the world are going to differ depending on the world. So we\'re gonna have like a city with a cityscape and cars and people in the buildings and you can zoom in, zoom out, see people\'s lives that are happening in the buildings. You can look at the streets, you can see people walking on the streets, you can see people driving on. But remember, it\'s an isometric view, so it\'s gonna be limited. Um, so the cars might be driving off or, I don\'t know, you\'re gonna have to think about that. And then there\'s gonna be another world, like a, um, a forest scape with four, dense forest, but then maybe like a mountain and a, a, a waterfall and a, and a, and a river going through the forest with birds and different animals and things like that. And then the last one is gonna be, uh, a space, uh, environment. So you might see like different craters, you might see, uh, um, uh, a spaceship that has landed on the planet. You might see like, uh, a different, a, uh, rover trying to go around. You might see an alien pop up. That\'s my, my idea.\n\nLet\'s do the forest and you could also build the space and the cityscapes as well. The also thing to keep in mind is that you have to create some type of toggle to switch between worlds. So you can see, you can, the user can switch between them.',
+      'Next idea. I want to create an isometric landscape with three different themes: forest, city and space. About the isometric environment. The landscape sits in a square grid. The square itself acts as the floor for the environment. There should be some thickness to the floor suggesting that it’s an earth like material. The camera should start in isometric view. The user should be able to zoom in and out of the environment and pan around as well. The fun part of this idea will be the ability to zoom in and see extra details about the environment that the user wouldn’t typically see if zoomed out. Think jumping fish from a river now visible when zoomed in. Or the details of someone’s apartment when zoomed into a building window. Or the details of a crater and stone formations of a desolate planet. The environments themselves should be rich in detail with sprawling life and movement. There should be three environments to choose from, forest, city and space. The user can choose an environment from a CTA that would expose all three options. The uniqueness here is that the environment will change on every load. Take the forest for example, one time you might see a mountain scape, the next you might see a lively river. The city building formations might change and maybe you might see a sprawling greenery representing Central Park. For the space environment you might see a desolate rocke desert and next an abundance of alien life and their unique homes. It changes every time. Lastly the twist. The twist is that the use can press and hold on the various lively creatures, pick them up, and place them anywhere in the environment, potentially causing the environment itself to change and react. Add ambient noises that would be applicable for each environment. You can use the same sound libraries we used in our previous sound library idea.',
     author: 'Radley',
     date: '2026-12-19',
     hint: '',
     full: true,
-    stillWait: 1100,
-    crop: { x: 0.5, y: 0.44, z: 1.1 },
+    stillWait: 1200,
+    crop: { x: 0.5, y: 0.46, z: 1.08 },
+    credits: [
+      {
+        label: 'Sound',
+        name: 'Open lo-fi',
+        author: 'Btahir',
+        href: 'https://github.com/btahir/open-lofi',
+      },
+      {
+        label: 'Sound',
+        name: 'plinkfx',
+        author: 'Maximilian Feix',
+        href: 'https://github.com/maximilianfeix/plinkfx',
+      },
+      {
+        label: 'Sound',
+        name: 'ZzFXM',
+        author: 'Keith Clark',
+        href: 'https://github.com/keithclark/ZzFXM',
+      },
+      {
+        label: 'Sound',
+        name: 'Tone.js',
+        author: 'Yotam Mann',
+        href: 'https://github.com/Tonejs/Tone.js',
+      },
+    ],
   },
 ]
 

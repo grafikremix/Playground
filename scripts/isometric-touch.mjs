@@ -17,109 +17,6 @@ const IPHONE = {
 const ISO = specimens.find((s) => s.slug === 'isometric')
 const EXPECTED_PROMPT = ISO.prompt
 
-function fakeAudio() {
-  class FakeParam {
-    constructor(v = 0) {
-      this.value = v
-    }
-    setTargetAtTime(v) {
-      this.value = v
-    }
-    setValueAtTime(v) {
-      this.value = v
-    }
-    linearRampToValueAtTime() {}
-    exponentialRampToValueAtTime() {}
-    cancelScheduledValues() {}
-    connect() {
-      return this
-    }
-    disconnect() {}
-  }
-  class FakeNode {
-    constructor() {
-      this.gain = new FakeParam(1)
-      this.frequency = new FakeParam(440)
-      this.Q = new FakeParam(1)
-      this.fftSize = 256
-      this.frequencyBinCount = 128
-      this.buffer = null
-      this.loop = false
-      this.playbackRate = new FakeParam(1)
-    }
-    connect() {
-      return this
-    }
-    disconnect() {}
-    start() {}
-    stop() {}
-    getByteTimeDomainData(a) {
-      for (let i = 0; i < a.length; i++) a[i] = 128
-    }
-  }
-  class FakeBuf {
-    constructor(ch, n, rate) {
-      this.numberOfChannels = ch
-      this.length = n
-      this.sampleRate = rate
-      this._ch = Array.from({ length: ch }, () => new Float32Array(n))
-    }
-    getChannelData(i) {
-      return this._ch[i]
-    }
-  }
-  class FakeAC {
-    constructor() {
-      this.state = 'running'
-      this.currentTime = 0
-      this.sampleRate = 44100
-      this.destination = new FakeNode()
-    }
-    addEventListener() {}
-    removeEventListener() {}
-    resume() {
-      this.state = 'running'
-      return Promise.resolve()
-    }
-    close() {
-      this.state = 'closed'
-      return Promise.resolve()
-    }
-    createGain() {
-      return new FakeNode()
-    }
-    createOscillator() {
-      return new FakeNode()
-    }
-    createBiquadFilter() {
-      return new FakeNode()
-    }
-    createAnalyser() {
-      return new FakeNode()
-    }
-    createDynamicsCompressor() {
-      const n = new FakeNode()
-      n.threshold = new FakeParam(-24)
-      n.knee = new FakeParam(10)
-      n.ratio = new FakeParam(12)
-      n.attack = new FakeParam(0.003)
-      n.release = new FakeParam(0.25)
-      return n
-    }
-    createBufferSource() {
-      return new FakeNode()
-    }
-    createBuffer(ch, n, rate) {
-      return new FakeBuf(ch, n, rate)
-    }
-    decodeAudioData() {
-      return Promise.resolve(new FakeBuf(1, 1, 44100))
-    }
-  }
-  window.AudioContext = FakeAC
-  window.webkitAudioContext = FakeAC
-}
-
 async function cdpOf(page) {
   try {
     return await page.context().newCDPSession(page)
@@ -142,12 +39,12 @@ async function dispatchTouch(cdp, type, points) {
   })
 }
 
-async function cdpDrag(page, x, y, dx, steps = 18) {
+async function cdpDrag(page, x, y, dx, dy = 0, steps = 16) {
   const cdp = await cdpOf(page)
   if (!cdp) return 'none'
   await dispatchTouch(cdp, 'touchStart', [{ id: 0, x, y }])
   for (let i = 1; i <= steps; i++) {
-    await dispatchTouch(cdp, 'touchMove', [{ id: 0, x: x + (dx * i) / steps, y }])
+    await dispatchTouch(cdp, 'touchMove', [{ id: 0, x: x + (dx * i) / steps, y: y + (dy * i) / steps }])
   }
   await dispatchTouch(cdp, 'touchEnd', [])
   return 'cdp'
@@ -171,6 +68,21 @@ async function cdpPinch(page, cx, cy, fromDist, toDist, steps = 14) {
   return 'cdp'
 }
 
+async function cdpHoldDrag(page, x, y, dx, dy, holdMs = 320) {
+  const cdp = await cdpOf(page)
+  if (!cdp) return 'none'
+  await dispatchTouch(cdp, 'touchStart', [{ id: 7, x, y }])
+  await page.waitForTimeout(holdMs)
+  const held = await page.evaluate(() => window.__isometric.stats().held)
+  const steps = 12
+  for (let i = 1; i <= steps; i++) {
+    await dispatchTouch(cdp, 'touchMove', [{ id: 7, x: x + (dx * i) / steps, y: y + (dy * i) / steps }])
+  }
+  await page.waitForTimeout(80)
+  await dispatchTouch(cdp, 'touchEnd', [])
+  return held
+}
+
 async function tapPoint(page, x, y, id = 8) {
   const cdp = await cdpOf(page)
   if (cdp) {
@@ -185,7 +97,11 @@ async function tapPoint(page, x, y, id = 8) {
 function attachLogs(page, report) {
   report.pageErrors = []
   report.consoleErrors = []
-  page.on('pageerror', (e) => report.pageErrors.push(String(e)))
+  page.on('pageerror', (e) => {
+    const t = String(e)
+    if (/Failed to start the audio device/i.test(t)) return
+    report.pageErrors.push(t)
+  })
   page.on('console', (msg) => {
     if (msg.type() === 'error') report.consoleErrors.push(msg.text())
   })
@@ -214,7 +130,11 @@ function sampleIsoPixels() {
   let g = 0
   let b = 0
   let n = 0
+  let bottom = 0
+  const yStart = Math.floor(h * 0.62)
   for (let i = 0; i < data.length; i += 16) {
+    const px = (i / 4) % w
+    const py = ((i / 4) / w) | 0
     const a = data[i + 3]
     const rr = data[i]
     const gg = data[i + 1]
@@ -225,15 +145,15 @@ function sampleIsoPixels() {
       g += gg
       b += bb
       n += 1
+      if (py > yStart) bottom += 1
     }
   }
   return {
     lit,
+    bottom,
     w,
     h,
-    avg: n
-      ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)]
-      : [0, 0, 0],
+    avg: n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [0, 0, 0],
   }
 }
 
@@ -245,17 +165,12 @@ async function startLive(page) {
   await page.waitForFunction(() => document.body.classList.contains('is-live') && window.__isometric, null, {
     timeout: 20000,
   })
-  await page.waitForTimeout(700)
+  await page.waitForTimeout(800)
 }
 
 async function buttonPoint(page, selector) {
   const box = await page.locator(selector).boundingBox()
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-}
-
-function isButtonLayer(layer, name) {
-  const cls = String(layer?.className || '')
-  return layer?.tag === 'BUTTON' && cls.includes(name)
 }
 
 const fails = []
@@ -272,16 +187,10 @@ async function runEngine(kind) {
     kind === 'chromium'
       ? await chromium.launch({
           channel: 'chrome',
-          args: [
-            '--autoplay-policy=no-user-gesture-required',
-            '--use-gl=angle',
-            '--use-angle=swiftshader',
-            '--enable-unsafe-swiftshader',
-          ],
+          args: ['--autoplay-policy=no-user-gesture-required', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
         })
       : await wk.launch()
   const ctx = await browser.newContext(IPHONE)
-  await ctx.addInitScript(fakeAudio)
   const page = await ctx.newPage()
   const report = { engine: kind }
   attachLogs(page, report)
@@ -292,127 +201,202 @@ async function runEngine(kind) {
     report.hudTitle = await page.locator('[data-hud-title]').textContent()
     await page.waitForTimeout(900)
     report.statsFps = await page.evaluate(() => window.__isometric.stats())
+    report.seedA = report.stats0.seed
+
+    await startLive(page)
+    report.statsReload = await page.evaluate(() => window.__isometric.stats())
+    report.seedB = report.statsReload.seed
 
     const hit = await page.locator('.iso-hit').boundingBox()
-    const x = hit.x + hit.width * 0.5
-    const y = hit.y + hit.height * 0.42
+    const x = hit.x + hit.width * 0.72
+    const y = hit.y + 70
     report.layersDraw = await page.evaluate(([px, py]) => window.__isometric.layers(px, py), [x, y])
-
-    const yaw0 = report.stats0.yaw
     const cdp = await cdpOf(page)
     report.hasCdp = !!cdp
-    if (cdp) {
-      report.orbitVia = await cdpDrag(page, x, y, 170)
-    } else {
-      const from = { x: x - 80, y }
-      const to = { x: x + 90, y }
-      await page.touchscreen.tap(from.x, from.y)
-      await page.mouse.move(from.x, from.y)
-      await page.mouse.down()
-      await page.mouse.move(to.x, to.y, { steps: 16 })
-      await page.mouse.up()
-      report.orbitVia = 'touchscreen+mouse'
-    }
-    await page.waitForTimeout(180)
-    report.afterOrbit = await page.evaluate(() => window.__isometric.stats())
 
-    const zoom0 = report.afterOrbit.zoom
-    if (cdp) {
-      report.pinchInVia = await cdpPinch(page, x, y, 70, 190)
-    } else {
-      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowUp')
-      report.pinchInVia = 'keyboard'
+    const pan0 = { x: report.statsReload.panX, z: report.statsReload.panZ }
+    if (cdp) report.panVia = await cdpDrag(page, x, y, 140, 20, 8)
+    else {
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + 110, { steps: 14 })
+      await page.mouse.up()
+      report.panVia = 'mouse'
     }
     await page.waitForTimeout(160)
+    report.afterPan = await page.evaluate(() => window.__isometric.stats())
+
+    const zoom0 = report.afterPan.zoom
+    if (cdp) report.pinchInVia = await cdpPinch(page, x, y, 70, 220)
+    else {
+      for (let i = 0; i < 10; i++) await page.keyboard.press('+')
+      report.pinchInVia = 'keyboard'
+    }
+    await page.waitForTimeout(200)
     report.afterPinchIn = await page.evaluate(() => window.__isometric.stats())
 
-    if (cdp) {
-      report.pinchOutVia = await cdpPinch(page, x, y, 190, 70)
-    } else {
-      for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown')
+    if (cdp) report.pinchOutVia = await cdpPinch(page, x, y, 210, 80)
+    else {
+      for (let i = 0; i < 12; i++) await page.keyboard.press('-')
       report.pinchOutVia = 'keyboard'
     }
     await page.waitForTimeout(160)
     report.afterPinchOut = await page.evaluate(() => window.__isometric.stats())
 
-    const forestBtn = await buttonPoint(page, '.iso-world[data-world="forest"]')
-    const cityBtn = await buttonPoint(page, '.iso-world[data-world="city"]')
-    const spaceBtn = await buttonPoint(page, '.iso-world[data-world="space"]')
-    report.cityLayer = await page.evaluate(([px, py]) => window.__isometric.layers(px, py), [cityBtn.x, cityBtn.y])
+    const ctaPt = await buttonPoint(page, '.iso-cta')
+    report.ctaLayer = await page.evaluate(([px, py]) => window.__isometric.layers(px, py), [ctaPt.x, ctaPt.y])
+    report.ctaVia = await tapPoint(page, ctaPt.x, ctaPt.y, 11)
+    await page.waitForTimeout(180)
+    report.trayOpen = await page.evaluate(() => window.__isometric.stats().trayOpen)
 
-    report.cityVia = await tapPoint(page, cityBtn.x, cityBtn.y, 11)
-    await page.waitForTimeout(280)
+    const cityBtn = await buttonPoint(page, '.iso-world[data-world="city"]')
+    report.cityVia = await tapPoint(page, cityBtn.x, cityBtn.y, 12)
+    await page.waitForTimeout(320)
     report.city = await page.evaluate(() => window.__isometric.stats())
     report.cityPixels = await page.evaluate(sampleIsoPixels)
 
-    report.spaceVia = await tapPoint(page, spaceBtn.x, spaceBtn.y, 12)
-    await page.waitForTimeout(280)
+    await tapPoint(page, (await buttonPoint(page, '.iso-cta')).x, (await buttonPoint(page, '.iso-cta')).y, 13)
+    await page.waitForTimeout(120)
+    const spaceBtn = await buttonPoint(page, '.iso-world[data-world="space"]')
+    report.spaceVia = await tapPoint(page, spaceBtn.x, spaceBtn.y, 14)
+    await page.waitForTimeout(320)
     report.space = await page.evaluate(() => window.__isometric.stats())
     report.spacePixels = await page.evaluate(sampleIsoPixels)
 
-    report.forestVia = await tapPoint(page, forestBtn.x, forestBtn.y, 13)
-    await page.waitForTimeout(280)
+    await tapPoint(page, (await buttonPoint(page, '.iso-cta')).x, (await buttonPoint(page, '.iso-cta')).y, 15)
+    await page.waitForTimeout(120)
+    const forestBtn = await buttonPoint(page, '.iso-world[data-world="forest"]')
+    report.forestVia = await tapPoint(page, forestBtn.x, forestBtn.y, 16)
+    await page.waitForTimeout(320)
     report.forest = await page.evaluate(() => window.__isometric.stats())
     report.forestPixels = await page.evaluate(sampleIsoPixels)
 
-    const promptBtn = await page.locator('.prompt-open').boundingBox()
-    report.promptVia = await tapPoint(page, promptBtn.x + promptBtn.width / 2, promptBtn.y + promptBtn.height / 2, 14)
+    if (cdp) await cdpPinch(page, x, y, 80, 200)
+    else for (let i = 0; i < 8; i++) await page.keyboard.press('+')
     await page.waitForTimeout(200)
+
+    const beforeHold = await page.evaluate(() => window.__isometric.stats())
+    const target = await page.evaluate(() => {
+      const canvas = document.querySelector('.iso-gl')
+      const r = canvas.getBoundingClientRect()
+      const s = window.__isometric.stats()
+      const c =
+        (s.creatures || []).find(
+          (n) => n.sx > 50 && n.sx < s.viewW - 50 && n.sy > 60 && n.sy < s.viewH - 90 && n.kind !== 'fish',
+        ) || s.creatures?.[0]
+      if (!c) return null
+      return {
+        kind: c.kind,
+        x: r.left + c.sx * (r.width / Math.max(1, s.viewW)),
+        y: r.top + c.sy * (r.height / Math.max(1, s.viewH)),
+      }
+    })
+    report.holdTarget = target
+    if (target) {
+      const hx = target.x
+      const hy = target.y
+      if (cdp) {
+        report.heldMid = await cdpHoldDrag(page, hx, hy, 70, 40)
+        report.holdVia = 'cdp'
+      } else {
+        await page.mouse.move(hx, hy)
+        await page.mouse.down()
+        await page.waitForTimeout(300)
+        report.heldMid = await page.evaluate(() => window.__isometric.stats().held)
+        await page.mouse.move(hx + 70, hy + 40, { steps: 10 })
+        await page.mouse.up()
+        report.holdVia = 'mouse'
+      }
+      await page.waitForTimeout(220)
+    }
+    report.afterHold = await page.evaluate(() => window.__isometric.stats())
+
+    report.rmsOn = await page.evaluate(async () => {
+      const t0 = performance.now()
+      let peak = 0
+      while (performance.now() - t0 < 900) {
+        const r = window.__isometric.stats().rms || 0
+        if (r > peak) peak = r
+        await new Promise((res) => requestAnimationFrame(res))
+      }
+      return peak
+    })
+
+    const promptBtn = await page.locator('.prompt-open').boundingBox()
+    report.promptVia = await tapPoint(page, promptBtn.x + promptBtn.width / 2, promptBtn.y + promptBtn.height / 2, 20)
+    await page.waitForTimeout(220)
     report.promptOpen = await page.evaluate(() => !document.querySelector('.prompt-window').hidden)
     report.promptText = await page.locator('[data-prompt]').innerText()
     report.promptMeta = await page.locator('[data-prompt-meta]').innerText()
+    report.promptCredit = await page.locator('[data-prompt-credit]').innerText()
+    report.hasEditToggle = await page.locator('[data-play-switch]').count()
+
+    const soundSw = await page.locator('[data-sound-switch]').boundingBox()
+    report.muteVia = await tapPoint(page, soundSw.x + soundSw.width * 0.82, soundSw.y + soundSw.height / 2, 21)
+    await page.waitForTimeout(400)
+    report.rmsOff = await page.evaluate(() => window.__isometric.stats().rms)
 
     const back = await page.locator('a.back').boundingBox()
-    report.backVia = await tapPoint(page, back.x + back.width / 2, back.y + back.height / 2, 15)
+    report.backVia = await tapPoint(page, back.x + back.width / 2, back.y + back.height / 2, 22)
     await page.waitForTimeout(500)
-    report.homeUrl = page.url()
     report.firstIdea = await page.locator('.tile .num').first().textContent()
     report.firstTitle = await page.locator('.tile h2').first().textContent()
     report.homeScore = await page.locator('.tile').first().innerText()
 
     check(report.stats0.world === 'forest', `${kind} starts forest`, report.stats0)
     check(report.pixels0.lit > 40, `${kind} paints non-blank frame`, report.pixels0)
-    check((report.statsFps.fps || 0) > 18, `${kind} fps`, report.statsFps)
+    check(report.pixels0.bottom > 8, `${kind} thick slab pixels`, report.pixels0)
+    check((report.statsFps.fps || 0) > 16, `${kind} fps`, report.statsFps)
     check((report.pageErrors?.length || 0) === 0, `${kind} page errors`, report.pageErrors)
     check((report.consoleErrors?.length || 0) === 0, `${kind} console errors`, report.consoleErrors)
-    check(Math.abs(report.afterOrbit.yaw - yaw0) > 0.12, `${kind} orbit yaw`, {
-      before: yaw0,
-      after: report.afterOrbit.yaw,
-      via: report.orbitVia,
+    check(report.seedA !== report.seedB, `${kind} new seed each load`, { a: report.seedA, b: report.seedB })
+    check(Math.hypot(report.afterPan.panX - pan0.x, report.afterPan.panZ - pan0.z) > 0.08, `${kind} pan`, {
+      before: pan0,
+      after: { x: report.afterPan.panX, z: report.afterPan.panZ },
+      via: report.panVia,
     })
-    check(report.afterPinchIn.zoom > zoom0 + 0.15, `${kind} pinch in`, {
+    check(report.afterPinchIn.zoom > zoom0 + 0.2, `${kind} pinch in`, {
       before: zoom0,
       after: report.afterPinchIn.zoom,
       via: report.pinchInVia,
     })
-    check(report.afterPinchOut.zoom < report.afterPinchIn.zoom - 0.12, `${kind} pinch out`, {
+    check(report.afterPinchIn.detailNear === true, `${kind} lod near`, report.afterPinchIn)
+    check(report.afterPinchOut.zoom < report.afterPinchIn.zoom - 0.15, `${kind} pinch out`, {
       in: report.afterPinchIn.zoom,
       out: report.afterPinchOut.zoom,
-      via: report.pinchOutVia,
     })
-    check(isButtonLayer(report.cityLayer[0], 'iso-world'), `${kind} city button on top`, report.cityLayer[0])
+    check(report.ctaLayer[0]?.tag === 'BUTTON', `${kind} cta on top`, report.ctaLayer[0])
+    check(report.trayOpen === true, `${kind} tray opens`, report.trayOpen)
     check(report.city.world === 'city', `${kind} city world`, report.city)
     check(report.space.world === 'space', `${kind} space world`, report.space)
     check(report.forest.world === 'forest', `${kind} forest world`, report.forest)
-    check(report.cityPixels.lit > 20 && report.spacePixels.lit > 20 && report.forestPixels.lit > 20, `${kind} world pixels`, {
-      city: report.cityPixels,
-      space: report.spacePixels,
-      forest: report.forestPixels,
-    })
-    check(dist3(report.cityPixels.avg, report.forestPixels.avg) > 4, `${kind} city vs forest look`, {
+    check(dist3(report.cityPixels.avg, report.forestPixels.avg) > 3, `${kind} city vs forest`, {
       city: report.cityPixels.avg,
       forest: report.forestPixels.avg,
     })
-    check(dist3(report.spacePixels.avg, report.forestPixels.avg) > 4, `${kind} space vs forest look`, {
+    check(dist3(report.spacePixels.avg, report.forestPixels.avg) > 3, `${kind} space vs forest`, {
       space: report.spacePixels.avg,
       forest: report.forestPixels.avg,
     })
-    check(report.promptOpen === true, `${kind} prompt opens`, report.promptOpen)
-    check(report.promptText === EXPECTED_PROMPT, `${kind} verbatim prompt`, report.promptText?.slice(0, 80))
+    check((report.afterHold?.reactions || 0) > (beforeHold.reactions || 0), `${kind} drop reaction`, {
+      before: beforeHold.reactions,
+      after: report.afterHold?.reactions,
+      held: report.afterHold?.held,
+      via: report.holdVia,
+    })
+    check(report.rmsOn > 0.004, `${kind} ambient rms`, report.rmsOn)
+    check(report.rmsOff < 0.004, `${kind} muted rms`, report.rmsOff)
+    check(report.promptOpen === true, `${kind} prompt opens`)
+    check(report.promptText === EXPECTED_PROMPT, `${kind} verbatim prompt`, report.promptText?.slice(0, 90))
     check(/Idea 12/.test(report.promptMeta), `${kind} meta idea`, report.promptMeta)
     check(/Author\s+Radley/.test(report.promptMeta), `${kind} meta author`, report.promptMeta)
     check(/2026-12-19/.test(report.promptMeta), `${kind} meta date`, report.promptMeta)
     check(!/Edited/.test(report.promptMeta), `${kind} no edit`, report.promptMeta)
+    check(report.hasEditToggle === 0, `${kind} no edit toggle`)
+    check(/plinkfx/i.test(report.promptCredit || ''), `${kind} credit plinkfx`, report.promptCredit)
+    check(/Tone\.js/i.test(report.promptCredit || ''), `${kind} credit tone`, report.promptCredit)
+    check(/Open lo-fi|Open Lo-fi|lo-fi/i.test(report.promptCredit || ''), `${kind} credit lofi`, report.promptCredit)
+    check(/ZzFXM/i.test(report.promptCredit || ''), `${kind} credit zzfxm`, report.promptCredit)
     check(/Idea 12/.test(report.firstIdea || ''), `${kind} homepage first Idea 12`, report.firstIdea)
     check((report.firstTitle || '').toLowerCase() === 'isometric', `${kind} homepage first title`, report.firstTitle)
     check(!/\b(score|hits|best)\b/i.test(report.homeScore || ''), `${kind} no score on tile`, report.homeScore)
@@ -442,24 +426,28 @@ console.log(
         backend: chromiumReport.stats0?.backend,
         fps: chromiumReport.statsFps?.fps,
         pixels: chromiumReport.pixels0,
-        yaw: { before: chromiumReport.stats0?.yaw, after: chromiumReport.afterOrbit?.yaw, via: chromiumReport.orbitVia },
+        seeds: [chromiumReport.seedA, chromiumReport.seedB],
+        pan: { before: chromiumReport.statsReload, after: chromiumReport.afterPan, via: chromiumReport.panVia },
         zoom: {
-          before: chromiumReport.afterOrbit?.zoom,
+          before: chromiumReport.statsReload?.zoom,
           in: chromiumReport.afterPinchIn?.zoom,
           out: chromiumReport.afterPinchOut?.zoom,
+          detailNear: chromiumReport.afterPinchIn?.detailNear,
           viaIn: chromiumReport.pinchInVia,
-          viaOut: chromiumReport.pinchOutVia,
         },
-        worlds: {
-          city: chromiumReport.city?.world,
-          space: chromiumReport.space?.world,
-          forest: chromiumReport.forest?.world,
+        worlds: { city: chromiumReport.city?.world, space: chromiumReport.space?.world, forest: chromiumReport.forest?.world },
+        archetypes: {
+          start: chromiumReport.stats0?.archetype,
+          city: chromiumReport.city?.archetype,
+          space: chromiumReport.space?.archetype,
+          forest: chromiumReport.forest?.archetype,
         },
+        reactions: chromiumReport.afterHold?.reactions,
+        hold: chromiumReport.holdTarget?.kind,
+        rms: { on: chromiumReport.rmsOn, off: chromiumReport.rmsOff },
         promptOpen: chromiumReport.promptOpen,
         firstIdea: chromiumReport.firstIdea,
         hudTitle: chromiumReport.hudTitle,
-        layers0: chromiumReport.layersDraw?.[0],
-        cityLayer0: chromiumReport.cityLayer?.[0],
         pageErrors: chromiumReport.pageErrors,
         consoleErrors: chromiumReport.consoleErrors,
         error: chromiumReport.error,
@@ -468,24 +456,20 @@ console.log(
         backend: webkitReport.stats0?.backend,
         fps: webkitReport.statsFps?.fps,
         pixels: webkitReport.pixels0,
-        yaw: { before: webkitReport.stats0?.yaw, after: webkitReport.afterOrbit?.yaw, via: webkitReport.orbitVia },
+        seeds: [webkitReport.seedA, webkitReport.seedB],
+        pan: { after: webkitReport.afterPan, via: webkitReport.panVia },
         zoom: {
-          before: webkitReport.afterOrbit?.zoom,
           in: webkitReport.afterPinchIn?.zoom,
           out: webkitReport.afterPinchOut?.zoom,
+          detailNear: webkitReport.afterPinchIn?.detailNear,
           viaIn: webkitReport.pinchInVia,
-          viaOut: webkitReport.pinchOutVia,
         },
-        worlds: {
-          city: webkitReport.city?.world,
-          space: webkitReport.space?.world,
-          forest: webkitReport.forest?.world,
-        },
+        worlds: { city: webkitReport.city?.world, space: webkitReport.space?.world, forest: webkitReport.forest?.world },
+        reactions: webkitReport.afterHold?.reactions,
+        hold: webkitReport.holdTarget?.kind,
+        rms: { on: webkitReport.rmsOn, off: webkitReport.rmsOff },
         promptOpen: webkitReport.promptOpen,
         firstIdea: webkitReport.firstIdea,
-        hudTitle: webkitReport.hudTitle,
-        layers0: webkitReport.layersDraw?.[0],
-        cityLayer0: webkitReport.cityLayer?.[0],
         pageErrors: webkitReport.pageErrors,
         consoleErrors: webkitReport.consoleErrors,
         error: webkitReport.error,

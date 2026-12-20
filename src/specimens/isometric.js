@@ -1,13 +1,17 @@
 import * as THREE from 'three'
-import { unlock, canPlay, silent, tone, loopNoise } from '../lib/audio.js'
+import { unlock, canPlay, silent } from '../lib/audio.js'
 import { isLive } from '../lib/play.js'
 import { viewSize, watchFrame } from '../lib/canvas.js'
-import { createWorlds } from './isometric/worlds.js'
+import { createStudio } from './isometric/worlds.js'
+import { createIsoAudio } from './isometric/audio.js'
 
 const WORLDS = ['forest', 'city', 'space']
+const LABELS = { forest: 'Forest', city: 'City', space: 'Space' }
 const PITCH = Math.atan(Math.SQRT1_2)
-const ZOOM_MIN = 1
-const ZOOM_MAX = 4.4
+const YAW = Math.PI / 4
+const ZOOM_MIN = 0.92
+const ZOOM_MAX = 6.4
+const HOLD_MS = 240
 const CANVAS_CSS =
   'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;pointer-events:none;'
 
@@ -15,15 +19,12 @@ function clamp(n, a, b) {
   return Math.max(a, Math.min(b, n))
 }
 
-function wrapAngle(a) {
-  let x = a
-  while (x > Math.PI) x -= Math.PI * 2
-  while (x < -Math.PI) x += Math.PI * 2
-  return x
+function hudTarget(t) {
+  return !!(t && t.closest && t.closest('.iso-hud, .iso-dock, .iso-cta, .iso-tray, .iso-world'))
 }
 
-function hudTarget(t) {
-  return !!(t && t.closest && t.closest('.iso-hud, .iso-bar, .iso-world'))
+function newSeed() {
+  return (Math.random() * 0xffffffff) >>> 0 || 1
 }
 
 function createGlRenderer(canvas, preview) {
@@ -65,9 +66,9 @@ function validateGl(renderer, scene, camera) {
   throw new Error('WebGL produced an empty frame')
 }
 
-function project2d(x, y, z, yaw, zoom, panX, panZ, cx, cy) {
-  const c = Math.cos(yaw)
-  const s = Math.sin(yaw)
+function project2d(x, y, z, zoom, panX, panZ, cx, cy) {
+  const c = Math.cos(YAW)
+  const s = Math.sin(YAW)
   const rx = (x - panX) * c - (z - panZ) * s
   const rz = (x - panX) * s + (z - panZ) * c
   const scale = 18 * zoom
@@ -81,118 +82,72 @@ function paintFallback(ctx, w, h, state) {
   ctx.fillStyle = '#02050c'
   ctx.fillRect(0, 0, w, h)
   const cx = w * 0.5
-  const cy = h * 0.52
-  const { yaw, zoom, panX, panZ, world, t } = state
-  const pr = (x, y, z) => project2d(x, y, z, yaw, zoom, panX, panZ, cx, cy)
-  ctx.strokeStyle = 'rgba(183,236,255,0.18)'
-  ctx.lineWidth = 1
-  for (let x = -8; x <= 8; x++) {
-    const a = pr(x, 0, -8)
-    const b = pr(x, 0, 8)
-    ctx.beginPath()
-    ctx.moveTo(a.x, a.y)
-    ctx.lineTo(b.x, b.y)
-    ctx.stroke()
-  }
-  for (let z = -8; z <= 8; z++) {
-    const a = pr(-8, 0, z)
-    const b = pr(8, 0, z)
-    ctx.beginPath()
-    ctx.moveTo(a.x, a.y)
-    ctx.lineTo(b.x, b.y)
-    ctx.stroke()
-  }
-  const slab = [pr(-8, 0, -8), pr(8, 0, -8), pr(8, 0, 8), pr(-8, 0, 8)]
+  const cy = h * 0.5
+  const { zoom, panX, panZ, world, t, archetype } = state
+  const pr = (x, y, z) => project2d(x, y, z, zoom, panX, panZ, cx, cy)
+  const strata =
+    world === 'forest'
+      ? ['#1a1814', '#4a4038', '#6a3a18', '#3a2414', '#163a28']
+      : world === 'city'
+        ? ['#12141a', '#4a4440', '#3a3428', '#2c323c', '#1a2430']
+        : ['#0c0e14', '#4a2840', '#1a1c24', '#2a241c', '#3a342c']
+  const top = [pr(-8, 0, -8), pr(8, 0, -8), pr(8, 0, 8), pr(-8, 0, 8)]
+  const bot = [pr(-8, -2.2, -8), pr(8, -2.2, -8), pr(8, -2.2, 8), pr(-8, -2.2, 8)]
   ctx.beginPath()
-  ctx.moveTo(slab[0].x, slab[0].y)
-  for (let i = 1; i < 4; i++) ctx.lineTo(slab[i].x, slab[i].y)
+  ctx.moveTo(top[1].x, top[1].y)
+  ctx.lineTo(top[2].x, top[2].y)
+  ctx.lineTo(bot[2].x, bot[2].y)
+  ctx.lineTo(bot[1].x, bot[1].y)
+  ctx.closePath()
+  ctx.fillStyle = strata[2]
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(top[2].x, top[2].y)
+  ctx.lineTo(top[3].x, top[3].y)
+  ctx.lineTo(bot[3].x, bot[3].y)
+  ctx.lineTo(bot[2].x, bot[2].y)
+  ctx.closePath()
+  ctx.fillStyle = strata[3]
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(top[0].x, top[0].y)
+  for (let i = 1; i < 4; i++) ctx.lineTo(top[i].x, top[i].y)
   ctx.closePath()
   ctx.fillStyle = world === 'forest' ? '#0c2418' : world === 'city' ? '#101820' : '#1a2430'
   ctx.fill()
-  ctx.strokeStyle = 'rgba(183,236,255,0.28)'
+  ctx.strokeStyle = 'rgba(183,236,255,0.22)'
   ctx.stroke()
-
   const drawBox = (x, y, z, bw, bh, bd, fill) => {
-    const p = [
-      pr(x - bw / 2, y, z - bd / 2),
-      pr(x + bw / 2, y, z - bd / 2),
-      pr(x + bw / 2, y, z + bd / 2),
-      pr(x - bw / 2, y, z + bd / 2),
-      pr(x - bw / 2, y + bh, z - bd / 2),
-      pr(x + bw / 2, y + bh, z - bd / 2),
-      pr(x + bw / 2, y + bh, z + bd / 2),
-      pr(x - bw / 2, y + bh, z + bd / 2),
-    ]
+    const p = pr(x, y + bh, z)
     ctx.fillStyle = fill
-    ctx.beginPath()
-    ctx.moveTo(p[4].x, p[4].y)
-    ctx.lineTo(p[5].x, p[5].y)
-    ctx.lineTo(p[6].x, p[6].y)
-    ctx.lineTo(p[7].x, p[7].y)
-    ctx.closePath()
-    ctx.fill()
-    ctx.globalAlpha = 0.85
-    ctx.beginPath()
-    ctx.moveTo(p[1].x, p[1].y)
-    ctx.lineTo(p[2].x, p[2].y)
-    ctx.lineTo(p[6].x, p[6].y)
-    ctx.lineTo(p[5].x, p[5].y)
-    ctx.closePath()
-    ctx.fill()
-    ctx.globalAlpha = 1
+    ctx.fillRect(p.x - bw * 4 * zoom, p.y, bw * 8 * zoom, bh * 10 * zoom)
   }
-
   if (world === 'forest') {
-    drawBox(-2, 0, -5, 5, 4.2, 4, '#243848')
-    ctx.fillStyle = '#3aa0c8'
-    ctx.globalAlpha = 0.8
-    ctx.beginPath()
-    const r0 = pr(0.2, 0.1, -3)
-    ctx.moveTo(r0.x, r0.y)
-    for (const q of [
-      [0.8, 0.1, 0],
-      [1.6, 0.1, 3],
-      [2.6, 0.1, 7],
-    ]) {
-      const p = pr(q[0], q[1], q[2])
-      ctx.lineTo(p.x, p.y)
-    }
-    ctx.lineWidth = 10 * zoom
+    drawBox(-2, 0, -4, 2, 2.2, 2, '#243848')
     ctx.strokeStyle = '#3aa0c8'
+    ctx.lineWidth = 8 * zoom
+    ctx.beginPath()
+    const a = pr(-1, 0.1, -3)
+    ctx.moveTo(a.x, a.y)
+    ctx.lineTo(pr(2.4, 0.1, 6).x, pr(2.4, 0.1, 6).y)
     ctx.stroke()
-    ctx.globalAlpha = 1
-    for (let i = 0; i < 40; i++) {
-      const a = ((i * 17) % 90) / 90
-      const x = (a - 0.5) * 13
-      const z = ((((i * 29) % 80) / 80) - 0.5) * 13
-      if (Math.hypot(x + 2, z + 5) < 3) continue
-      drawBox(x, 0, z, 0.3, 1.4 + (i % 5) * 0.15, 0.3, '#1c4a38')
-    }
+    for (let i = 0; i < 30; i++) drawBox(((i * 13) % 14) - 7, 0, ((i * 9) % 14) - 7, 0.2, 1.2, 0.2, '#1c4a38')
   } else if (world === 'city') {
-    const plots = [-4, -2, 2, 4]
-    for (const x of plots) {
-      for (const z of plots) {
-        drawBox(x, 0, z, 1.4, 1.4 + ((Math.abs(x) + Math.abs(z)) % 3) * 0.7, 1.3, '#0d1a24')
-      }
-    }
-    const u = (t * 0.12) % 1
-    const car = pr(Math.cos(u * 6.28) * 5.6, 0.2, Math.sin(u * 6.28) * 5.6)
-    ctx.fillStyle = '#b7ecff'
-    ctx.fillRect(car.x - 3, car.y - 2, 7, 4)
+    for (let i = 0; i < 12; i++) drawBox(((i % 4) - 1.5) * 2.4, 0, ((i / 4) | 0) * 2.6 - 2.6, 0.7, 1.4 + (i % 3) * 0.5, 0.7, '#0d1a24')
   } else {
-    drawBox(-3.2, 0.4, -3, 0.8, 2.2, 0.8, '#c5d8e6')
-    const rover = pr(Math.cos(t * 0.2) * 3, 0.2, Math.sin(t * 0.2) * 2.4)
-    ctx.fillStyle = '#8aa4b4'
-    ctx.fillRect(rover.x - 4, rover.y - 2, 8, 4)
-    const pop = Math.sin(t * 0.8) > 0.2
-    if (pop) {
-      const al = pr(-4.1, 0.4, -1.2)
-      ctx.fillStyle = '#7dffb0'
-      ctx.beginPath()
-      ctx.arc(al.x, al.y, 5, 0, Math.PI * 2)
-      ctx.fill()
-    }
+    drawBox(-3, 0.2, -3, 0.5, 1.6, 0.5, '#c5d8e6')
+    drawBox(2, 0, 2, 1.2, 0.2, 1.2, '#3d4a58')
   }
+  ctx.fillStyle = 'rgba(183,236,255,0.45)'
+  ctx.font = '11px sans-serif'
+  ctx.fillText(archetype || '', 16, 28)
+  if (state.detail) {
+    ctx.fillStyle = '#7af0ff'
+    ctx.beginPath()
+    ctx.arc(pr(1, 0.4, 1).x, pr(1, 0.4, 1).y, 3, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  void t
 }
 
 export function mount(stage, { still, peek } = {}) {
@@ -213,10 +168,13 @@ export function mount(stage, { still, peek } = {}) {
   const hud = document.createElement('div')
   hud.className = 'iso-hud'
   hud.innerHTML = `
-    <div class="iso-bar" role="tablist" aria-label="World">
-      <button type="button" class="iso-world is-on" data-world="forest" role="tab" aria-selected="true">Forest</button>
-      <button type="button" class="iso-world" data-world="city" role="tab" aria-selected="false">City</button>
-      <button type="button" class="iso-world" data-world="space" role="tab" aria-selected="false">Space</button>
+    <div class="iso-dock">
+      <div class="iso-tray" hidden>
+        <button type="button" class="iso-world" data-world="forest">Forest</button>
+        <button type="button" class="iso-world" data-world="city">City</button>
+        <button type="button" class="iso-world" data-world="space">Space</button>
+      </div>
+      <button type="button" class="iso-cta" aria-expanded="false" aria-haspopup="true">Forest</button>
     </div>`
 
   if (preview) wrap.append(canvas, hit)
@@ -225,12 +183,13 @@ export function mount(stage, { still, peek } = {}) {
   stage.replaceChildren(wrap)
 
   const frame = stage.closest('.stage-frame') || stage
+  const cta = hud.querySelector('.iso-cta')
+  const tray = hud.querySelector('.iso-tray')
   let w = 390
   let h = 844
   let world = 'forest'
-  let yaw = Math.PI / 5
-  let yawVel = 0
-  let zoom = still ? 1.15 : 1.05
+  let seed = preview ? 0xa11ce : newSeed()
+  let zoom = still ? 1.18 : 1.08
   let panX = 0
   let panZ = 0
   let panVelX = 0
@@ -243,16 +202,21 @@ export function mount(stage, { still, peek } = {}) {
   let glRenderer = null
   let scene = null
   let camera = null
+  let studio = null
   let pack = null
-  let hemi = null
-  let key = null
-  let fill = null
   let ctx2d = null
-  let bed = null
   let glFails = 0
+  let trayOpen = false
+  let held = null
+  const audio = createIsoAudio()
+  const raycaster = new THREE.Raycaster()
+  const pointerNdc = new THREE.Vector2()
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  const hitPt = new THREE.Vector3()
 
   const pointers = new Map()
   let mode = 'idle'
+  let pending = null
   let lastPinch = 0
   let lastCx = 0
   let lastCy = 0
@@ -267,7 +231,13 @@ export function mount(stage, { still, peek } = {}) {
   }
 
   function maxPan() {
-    return clamp((zoom - 1) * 2.6, 0, 6.2)
+    return clamp((zoom - 0.5) * 3.2, 1.2, 7.4)
+  }
+
+  function panLimit() {
+    const m = maxPan()
+    panX = clamp(panX, -m, m)
+    panZ = clamp(panZ, -m, m)
   }
 
   function pointInHud(clientX, clientY) {
@@ -291,39 +261,30 @@ export function mount(stage, { still, peek } = {}) {
     return false
   }
 
-  function setWorld(name) {
-    const next = WORLDS.includes(name) ? name : 'forest'
-    world = next
-    pack?.setWorld(next)
+  function setTray(on) {
+    trayOpen = !!on
+    if (tray) tray.hidden = !trayOpen
+    cta?.setAttribute('aria-expanded', String(trayOpen))
+  }
+
+  function paintCta() {
+    if (!cta) return
+    cta.textContent = LABELS[world] || 'Forest'
     hud.querySelectorAll('.iso-world').forEach((btn) => {
-      const on = btn.dataset.world === next
-      btn.classList.toggle('is-on', on)
-      btn.setAttribute('aria-selected', String(on))
+      btn.classList.toggle('is-on', btn.dataset.world === world)
     })
-    try {
-      if (canPlay()) tone({ type: 'sine', freq: next === 'forest' ? 420 : next === 'city' ? 540 : 280, duration: 0.08, peak: 0.03 })
-    } catch {
-      /* */
-    }
-    if (bed) {
-      const freq = next === 'space' ? 140 : next === 'city' ? 220 : 180
-      bed.set?.(0.035, freq)
-    }
-    return next
   }
 
   function applyCamera() {
     if (!camera) return
     const dist = 26
-    const c = Math.cos(yaw)
-    const s = Math.sin(yaw)
+    const c = Math.cos(YAW)
+    const s = Math.sin(YAW)
     const cp = Math.cos(PITCH)
     const sp = Math.sin(PITCH)
-    const tx = panX
-    const tz = panZ
-    camera.position.set(tx + s * dist * cp, 0.55 + dist * sp, tz + c * dist * cp)
-    camera.lookAt(tx, 0.45, tz)
-    const view = 10.6 / zoom
+    camera.position.set(panX + s * dist * cp, 0.7 + dist * sp, panZ + c * dist * cp)
+    camera.lookAt(panX, 0.35, panZ)
+    const view = 10.4 / zoom
     const aspect = Math.max(0.4, w / Math.max(1, h))
     camera.left = -view * aspect
     camera.right = view * aspect
@@ -334,20 +295,104 @@ export function mount(stage, { still, peek } = {}) {
     camera.updateProjectionMatrix()
   }
 
+  function worldFromScreen(clientX, clientY) {
+    if (!camera) return { x: 0, z: 0 }
+    const rect = canvas.getBoundingClientRect()
+    pointerNdc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+    pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+    raycaster.setFromCamera(pointerNdc, camera)
+    if (raycaster.ray.intersectPlane(plane, hitPt)) return { x: hitPt.x, z: hitPt.z }
+    return { x: panX, z: panZ }
+  }
+
+  function creatureScreen(rec) {
+    if (!camera || !rec?.mesh) return { x: -999, y: -999 }
+    const v = rec.mesh.position.clone()
+    if (rec.mesh.parent && rec.mesh.parent !== pack?.group) rec.mesh.getWorldPosition(v)
+    v.project(camera)
+    return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h }
+  }
+
+  function pickCreature(clientX, clientY) {
+    if (!pack?.creatures?.length) return null
+    const rect = canvas.getBoundingClientRect()
+    const sx = clientX - rect.left
+    const sy = clientY - rect.top
+    let best = null
+    let bestD = 90
+    for (const rec of pack.creatures) {
+      const p = creatureScreen(rec)
+      const d = Math.hypot(p.x - sx, p.y - sy)
+      if (d < bestD) {
+        best = rec
+        bestD = d
+      }
+    }
+    return best
+  }
+
+  function pickup(rec) {
+    held = rec
+    rec.held = true
+    rec.mesh.position.y = rec.homeY + 0.85
+    if (pack?.shadow) {
+      pack.shadow.visible = true
+      pack.shadow.position.set(rec.mesh.position.x, 0.09, rec.mesh.position.z)
+    }
+    audio.sfx('pick')
+  }
+
+  function moveHeld(clientX, clientY) {
+    if (!held) return
+    const p = worldFromScreen(clientX, clientY)
+    const x = clamp(p.x, -7.4, 7.4)
+    const z = clamp(p.z, -7.4, 7.4)
+    held.mesh.position.x = x
+    held.mesh.position.z = z
+    held.mesh.position.y = held.homeY + 0.9
+    if (pack?.shadow) pack.shadow.position.set(x, 0.09, z)
+  }
+
+  function dropHeld() {
+    if (!held || !pack) return
+    const rec = held
+    rec.held = false
+    rec.mesh.position.y = rec.homeY
+    if (pack.shadow) pack.shadow.visible = false
+    pack.drop(rec.kind, rec.mesh.position.x, rec.mesh.position.z)
+    audio.sfx(rec.kind === 'fish' ? 'water' : rec.kind === 'rover' ? 'ping' : 'react')
+    held = null
+  }
+
+  function loadWorld(name, nextSeed) {
+    if (held) {
+      held.held = false
+      held = null
+    }
+    world = WORLDS.includes(name) ? name : 'forest'
+    seed = nextSeed ?? newSeed()
+    pack = studio.build(world, seed)
+    pack.setLod(zoom)
+    paintCta()
+    setTray(false)
+    if (live() && canPlay()) audio.start(world)
+    return { world, seed, archetype: pack.archetype }
+  }
+
   function bootGl() {
     scene = new THREE.Scene()
     scene.background = new THREE.Color(0x02050c)
-    scene.fog = new THREE.FogExp2(0x02050c, 0.018)
+    scene.fog = new THREE.FogExp2(0x02050c, 0.016)
     camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.2, 90)
-    hemi = new THREE.HemisphereLight(0xb7ecff, 0x071018, 0.55)
-    key = new THREE.DirectionalLight(0xe7f8ff, 0.95)
+    scene.add(new THREE.HemisphereLight(0xb7ecff, 0x071018, 0.55))
+    const key = new THREE.DirectionalLight(0xe7f8ff, 0.95)
     key.position.set(6, 12, 4)
-    fill = new THREE.DirectionalLight(0x3d6f88, 0.32)
+    const fill = new THREE.DirectionalLight(0x3d6f88, 0.32)
     fill.position.set(-6, 4, -5)
-    scene.add(hemi, key, fill)
-    pack = createWorlds()
-    scene.add(pack.root)
-    pack.setWorld(world)
+    scene.add(key, fill)
+    studio = createStudio()
+    scene.add(studio.root)
+    loadWorld('forest', seed)
     glRenderer = createGlRenderer(canvas, preview)
     validateGl(glRenderer, scene, camera)
     backend = 'webgl'
@@ -358,6 +403,17 @@ export function mount(stage, { still, peek } = {}) {
     ctx2d = canvas.getContext('2d', { alpha: false })
     if (!ctx2d) throw new Error('Canvas 2D unavailable')
     backend = 'canvas'
+    pack = {
+      archetype: 'river',
+      creatures: [],
+      setLod() {},
+      update() {},
+      drop() {
+        return 0
+      },
+      reactions: () => 0,
+      dispose() {},
+    }
   }
 
   try {
@@ -365,7 +421,7 @@ export function mount(stage, { still, peek } = {}) {
   } catch (err) {
     console.warn('isometric WebGL unavailable', err)
     try {
-      pack?.dispose()
+      studio?.disposeAll()
     } catch {
       /* */
     }
@@ -397,40 +453,30 @@ export function mount(stage, { still, peek } = {}) {
     if (hit) hit.style.bottom = preview ? '0px' : `${hudInset()}px`
   }
 
-  function panLimit() {
-    const m = maxPan()
-    panX = clamp(panX, -m, m)
-    panZ = clamp(panZ, -m, m)
-  }
-
-  function orbit(dx) {
-    yaw = wrapAngle(yaw - dx * 0.0075)
-  }
-
   function zoomBy(factor, originX, originY) {
     const prev = zoom
     zoom = clamp(zoom * factor, ZOOM_MIN, ZOOM_MAX)
     if (zoom === prev) return
-    if (Number.isFinite(originX) && zoom > 1.05) {
-      const nx = (originX / w - 0.5) * 0.08 * (zoom - prev)
-      const ny = (originY / h - 0.5) * 0.08 * (zoom - prev)
-      const c = Math.cos(yaw)
-      const s = Math.sin(yaw)
+    if (Number.isFinite(originX) && zoom > 1.02) {
+      const nx = (originX / w - 0.5) * 0.1 * (zoom - prev)
+      const ny = (originY / h - 0.5) * 0.1 * (zoom - prev)
+      const c = Math.cos(YAW)
+      const s = Math.sin(YAW)
       panX += nx * c + ny * s
       panZ += -nx * s + ny * c
       panLimit()
     }
     if (zoom <= 1.02) {
-      panX *= 0.4
-      panZ *= 0.4
+      panX *= 0.35
+      panZ *= 0.35
     }
+    pack?.setLod(zoom)
   }
 
   function panScreen(dx, dy) {
-    if (zoom < 1.12) return
-    const k = 0.012 / zoom
-    const c = Math.cos(yaw)
-    const s = Math.sin(yaw)
+    const k = 0.016 / Math.max(0.7, zoom)
+    const c = Math.cos(YAW)
+    const s = Math.sin(YAW)
     panX += (-dx * c - dy * s) * k
     panZ += (dx * s - dy * c) * k
     panLimit()
@@ -465,11 +511,20 @@ export function mount(stage, { still, peek } = {}) {
     }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pointers.size === 1) {
-      mode = 'orbit'
       lastCx = e.clientX
       lastCy = e.clientY
-      yawVel = 0
+      panVelX = 0
+      panVelZ = 0
+      const rec = pickCreature(e.clientX, e.clientY)
+      if (rec && !held) {
+        pending = { rec, x: e.clientX, y: e.clientY, t: performance.now() }
+        mode = 'pending'
+      } else {
+        pending = null
+        mode = 'pan'
+      }
     } else {
+      pending = null
       mode = 'pinch'
       lastPinch = pinchDist()
       const c = centroid()
@@ -483,10 +538,20 @@ export function mount(stage, { still, peek } = {}) {
     e.preventDefault?.()
     const prev = pointers.get(e.pointerId)
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    if (mode === 'orbit' && pointers.size === 1) {
-      const dx = e.clientX - prev.x
-      orbit(dx)
-      yawVel = dx * 0.18
+    if (mode === 'pending' && pending) {
+      if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 7) {
+        pending = null
+        mode = 'pan'
+      } else return
+    }
+    if (mode === 'held') {
+      moveHeld(e.clientX, e.clientY)
+      return
+    }
+    if (mode === 'pan' && pointers.size === 1) {
+      panScreen(e.clientX - prev.x, e.clientY - prev.y)
+      panVelX = e.clientX - prev.x
+      panVelZ = e.clientY - prev.y
     } else if (pointers.size >= 2) {
       mode = 'pinch'
       const d = pinchDist()
@@ -500,11 +565,13 @@ export function mount(stage, { still, peek } = {}) {
   }
 
   function onUp(e) {
-    if (!pointers.has(e.pointerId)) return
-    pointers.delete(e.pointerId)
+    if (e?.pointerId != null) pointers.delete(e.pointerId)
+    else pointers.clear()
+    if (mode === 'held') dropHeld()
+    pending = null
     if (pointers.size === 0) mode = 'idle'
     else if (pointers.size === 1) {
-      mode = 'orbit'
+      mode = 'pan'
       const p = [...pointers.values()][0]
       lastCx = p.x
       lastCy = p.y
@@ -566,11 +633,20 @@ export function mount(stage, { still, peek } = {}) {
     }
   }
 
+  const onPtrDown = onPointerFromMouse(onDown)
+  const onPtrMove = onPointerFromMouse(onMove)
+  const onPtrUp = onPointerFromMouse(onUp)
   const captureTouch = { passive: false, capture: true }
-  wrap.addEventListener('pointerdown', onPointerFromMouse(onDown))
-  wrap.addEventListener('pointermove', onPointerFromMouse(onMove))
-  wrap.addEventListener('pointerup', onPointerFromMouse(onUp))
-  wrap.addEventListener('pointercancel', onPointerFromMouse(onUp))
+  wrap.addEventListener('pointerdown', onPtrDown)
+  wrap.addEventListener('pointermove', onPtrMove)
+  wrap.addEventListener('pointerup', onPtrUp)
+  wrap.addEventListener('pointercancel', onPtrUp)
+  const onHeldUp = (e) => {
+    if (mode !== 'held') return
+    onUp(e || {})
+  }
+  window.addEventListener('pointerup', onHeldUp)
+  window.addEventListener('pointercancel', onHeldUp)
   wrap.addEventListener('touchstart', onTouchStart, captureTouch)
   wrap.addEventListener('touchmove', onTouchMove, captureTouch)
   wrap.addEventListener('touchend', onTouchEnd, captureTouch)
@@ -581,7 +657,7 @@ export function mount(stage, { still, peek } = {}) {
     (e) => {
       if (!live() && !preview) return
       e.preventDefault()
-      zoomBy(e.deltaY > 0 ? 0.92 : 1.08, e.clientX, e.clientY)
+      zoomBy(e.deltaY > 0 ? 0.9 : 1.1, e.clientX, e.clientY)
     },
     { passive: false },
   )
@@ -593,7 +669,7 @@ export function mount(stage, { still, peek } = {}) {
       e.preventDefault?.()
       e.stopPropagation?.()
       const now = performance.now()
-      if (now - lastTap < 350) return
+      if (now - lastTap < 280) return
       lastTap = now
       try {
         unlock()
@@ -613,64 +689,58 @@ export function mount(stage, { still, peek } = {}) {
     el.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true })
   }
 
+  bindHudButton(cta, () => setTray(!trayOpen))
   hud.querySelectorAll('.iso-world').forEach((btn) => {
-    bindHudButton(btn, () => setWorld(btn.dataset.world))
+    bindHudButton(btn, () => loadWorld(btn.dataset.world))
   })
 
   function onKey(e) {
     if (!live()) return
-    if (e.key === 'ArrowLeft') {
+    if (e.key === '+' || e.key === '=') {
       e.preventDefault()
-      orbit(-18)
-      yawVel = -1.2
+      zoomBy(1.1, w / 2, h / 2)
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault()
+      zoomBy(0.9, w / 2, h / 2)
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      panScreen(28, 0)
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
-      orbit(18)
-      yawVel = 1.2
+      panScreen(-28, 0)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      if (e.shiftKey) {
-        panZ -= 0.35
-        panLimit()
-      } else zoomBy(1.08, w / 2, h / 2)
+      panScreen(0, 28)
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      if (e.shiftKey) {
-        panZ += 0.35
-        panLimit()
-      } else zoomBy(0.92, w / 2, h / 2)
+      panScreen(0, -28)
     }
   }
   window.addEventListener('keydown', onKey)
-
-  function ensureBed() {
-    if (bed || silent() || !canPlay()) return
-    try {
-      const freq = world === 'space' ? 140 : world === 'city' ? 220 : 180
-      bed = loopNoise({ freq, q: 0.7 })
-      bed?.set?.(0.035, freq)
-    } catch {
-      bed = null
-    }
-  }
 
   function draw(now) {
     const t = (now - t0) / 1000
     const raw = Math.min(0.05, (now - last) / 1000)
     last = now
     fpsEma = fpsEma * 0.9 + (raw > 0 ? 1 / raw : 60) * 0.1
-    if ((live() || preview) && mode === 'idle') {
-      yaw = wrapAngle(yaw + yawVel * raw)
-      yawVel *= Math.pow(0.08, raw)
-      if (Math.abs(yawVel) < 0.01) yawVel = 0
-      panX += panVelX * raw
-      panZ += panVelZ * raw
+    if (pending && mode === 'pending' && performance.now() - pending.t >= HOLD_MS) {
+      const cur = [...pointers.values()][0]
+      const moved = cur ? Math.hypot(cur.x - pending.x, cur.y - pending.y) : 0
+      if (moved <= 7) {
+        pickup(pending.rec)
+        mode = 'held'
+      } else {
+        mode = 'pan'
+      }
+      pending = null
+    }
+    if ((live() || preview) && mode === 'idle' && (Math.abs(panVelX) > 0.4 || Math.abs(panVelZ) > 0.4)) {
+      panScreen(panVelX * 0.35, panVelZ * 0.35)
       panVelX *= 0.86
       panVelZ *= 0.86
-      panLimit()
-      if (preview) yaw += raw * 0.12
     }
     if (live() || preview) pack?.update(t, raw)
+    pack?.setLod(zoom)
     applyCamera()
     if (glRenderer && scene && camera) {
       try {
@@ -691,7 +761,15 @@ export function mount(stage, { still, peek } = {}) {
         }
       }
     } else if (ctx2d) {
-      paintFallback(ctx2d, w, h, { yaw, zoom, panX, panZ, world, t })
+      paintFallback(ctx2d, w, h, {
+        zoom,
+        panX,
+        panZ,
+        world,
+        t,
+        archetype: pack?.archetype,
+        detail: zoom >= 1.65,
+      })
     }
   }
 
@@ -704,7 +782,7 @@ export function mount(stage, { still, peek } = {}) {
     layout()
     try {
       unlock()
-      ensureBed()
+      audio.start(world)
     } catch {
       /* */
     }
@@ -716,7 +794,7 @@ export function mount(stage, { still, peek } = {}) {
 
   const stopWatch = watchFrame(frame, layout)
   layout()
-  setWorld('forest')
+  paintCta()
 
   if (preview) {
     last = performance.now()
@@ -747,7 +825,8 @@ export function mount(stage, { still, peek } = {}) {
   window.__isometric = {
     stats: () => ({
       world,
-      yaw,
+      seed,
+      archetype: pack?.archetype || '',
       zoom,
       panX,
       panZ,
@@ -755,14 +834,27 @@ export function mount(stage, { still, peek } = {}) {
       backend,
       viewW: w,
       viewH: h,
+      detailNear: zoom >= 1.65,
+      detailClose: zoom >= 2.55,
+      trayOpen,
+      held: held?.kind || null,
+      reactions: pack?.reactions?.() || 0,
+      rms: audio.rms(),
+      creatures: (pack?.creatures || []).map((c) => {
+        const p = creatureScreen(c)
+        return { kind: c.kind, sx: p.x, sy: p.y, x: c.mesh.position.x, z: c.mesh.position.z, held: !!c.held }
+      }),
     }),
     layers: hitLayers,
-    setWorld,
-    setYaw: (v) => {
-      yaw = wrapAngle(v)
-    },
+    setWorld: (name) => loadWorld(name),
     setZoom: (v) => {
       zoom = clamp(v, ZOOM_MIN, ZOOM_MAX)
+      pack?.setLod(zoom)
+    },
+    setPan: (x, z) => {
+      panX = x
+      panZ = z
+      panLimit()
     },
   }
 
@@ -771,13 +863,11 @@ export function mount(stage, { still, peek } = {}) {
     stopWatch()
     window.removeEventListener('keydown', onKey)
     window.removeEventListener('playground-start', onPlay)
+    window.removeEventListener('pointerup', onHeldUp)
+    window.removeEventListener('pointercancel', onHeldUp)
+    audio.stop()
     try {
-      bed?.stop?.()
-    } catch {
-      /* */
-    }
-    try {
-      pack?.dispose()
+      studio?.disposeAll()
     } catch {
       /* */
     }
