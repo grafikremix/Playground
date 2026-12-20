@@ -1815,7 +1815,53 @@ body.is-full .iso-wrap canvas {
   color: var(--p-hi);
 }
 
+.iso-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.iso-rotate {
+  appearance: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: var(--border-hairline);
+  border-radius: 2px;
+  background: var(--hud-fill);
+  color: var(--p-hi);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.iso-rotate svg {
+  width: 18px;
+  height: 18px;
+}
+
+.iso-rotate:active svg {
+  transform: rotate(45deg);
+  transition: transform 0.18s ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .iso-rotate {
+    display: inline-flex;
+  }
+}
+
 .iso-cta:focus-visible,
+.iso-rotate:focus-visible,
 .iso-world:focus-visible {
   outline: 1px solid var(--p);
   outline-offset: -2px;

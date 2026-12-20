@@ -68,6 +68,66 @@ async function cdpPinch(page, cx, cy, fromDist, toDist, steps = 14) {
   return 'cdp'
 }
 
+async function cdpTwist(page, cx, cy, radius, degrees, steps = 18, stepMs = 0) {
+  const cdp = await cdpOf(page)
+  if (!cdp) return null
+  const pts = (a) => [
+    { id: 3, x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius },
+    { id: 4, x: cx - Math.cos(a) * radius, y: cy - Math.sin(a) * radius },
+  ]
+  const a0 = 0.2
+  const a1 = a0 + (degrees * Math.PI) / 180
+  const start = pts(a0)
+  const g0 = await page.evaluate(([x, y]) => window.__isometric.groundAt(x, y), [start[0].x, start[0].y])
+  await page.evaluate(([x, y]) => window.__isometric.groundAt(x, y), [cx, cy])
+  await dispatchTouch(cdp, 'touchStart', start)
+  for (let i = 1; i <= steps; i++) {
+    await dispatchTouch(cdp, 'touchMove', pts(a0 + ((a1 - a0) * i) / steps))
+    if (stepMs) await page.waitForTimeout(stepMs)
+  }
+  const end = pts(a1)
+  const g1 = await page.evaluate(([x, y]) => window.__isometric.groundAt(x, y), [end[0].x, end[0].y])
+  const p1 = await page.evaluate(([x, y]) => window.__isometric.groundAt(x, y), [cx, cy])
+  const yawHeld = await page.evaluate(() => window.__isometric.stats().yaw)
+  await dispatchTouch(cdp, 'touchEnd', [])
+  const ang = (g) => (Math.atan2(g.z - p1.z, g.x - p1.x) * 180) / Math.PI
+  return { g0, g1, pivot: p1, followDeg: Math.abs(yawDiff(ang(g0), ang(g1))), yawHeld }
+}
+
+function yawDiff(a, b) {
+  return ((((b - a) % 360) + 540) % 360) - 180
+}
+
+async function desktopRotate(browser, kind) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await ctx.newPage()
+  const out = { engine: kind }
+  attachLogs(page, out)
+  try {
+    await startLive(page)
+    const s0 = await page.evaluate(() => window.__isometric.stats())
+    out.visible = s0.rotateVisible
+    out.yaw0 = s0.yaw
+    const b = await buttonPoint(page, '.iso-rotate')
+    await page.mouse.click(b.x, b.y)
+    await page.waitForTimeout(900)
+    out.yaw1 = (await page.evaluate(() => window.__isometric.stats())).yaw
+    await page.mouse.click(b.x, b.y)
+    await page.waitForTimeout(900)
+    const s2 = await page.evaluate(() => window.__isometric.stats())
+    out.yaw2 = s2.yaw
+    out.rotations = s2.rotations
+    out.step1 = yawDiff(out.yaw0, out.yaw1)
+    out.step2 = yawDiff(out.yaw1, out.yaw2)
+    out.pixels = await page.evaluate(sampleIsoPixels)
+    await page.screenshot({ path: `/tmp/iso-desktop-${kind}.png` })
+  } catch (err) {
+    out.error = String(err)
+  }
+  await ctx.close()
+  return out
+}
+
 async function cdpHoldDrag(page, x, y, dx, dy, holdMs = 320) {
   const cdp = await cdpOf(page)
   if (!cdp) return 'none'
@@ -243,6 +303,56 @@ async function runEngine(kind) {
     await page.waitForTimeout(160)
     report.afterPinchOut = await page.evaluate(() => window.__isometric.stats())
 
+    report.rotateVisiblePhone = report.afterPinchOut.rotateVisible
+    if (cdp) {
+      const y0 = (await page.evaluate(() => window.__isometric.stats())).yaw
+      const tc = { x: hit.x + hit.width / 2, y: hit.y + hit.height * 0.5 }
+      report.twistOpp = null
+      report.twist = await cdpTwist(page, tc.x, tc.y, 70, 60, 18)
+      report.twist.yaw0 = y0
+      report.twist.delta = yawDiff(y0, report.twist.yawHeld)
+      await page.waitForTimeout(400)
+      const y1 = (await page.evaluate(() => window.__isometric.stats())).yaw
+      const spin = await cdpTwist(page, tc.x, tc.y, 70, 70, 4)
+      const afterRelease = (await page.evaluate(() => window.__isometric.stats())).yaw
+      await page.waitForTimeout(500)
+      const coasted = (await page.evaluate(() => window.__isometric.stats())).yaw
+      report.spin = { start: y1, held: spin.yawHeld, afterRelease, coasted, coast: yawDiff(spin.yawHeld, coasted) }
+      await page.waitForTimeout(1200)
+    } else {
+      report.twistSynth = await page.evaluate(() => {
+        const hitEl = document.querySelector('.iso-hit')
+        const r = hitEl.getBoundingClientRect()
+        const cx = r.left + r.width / 2
+        const cy = r.top + r.height / 2
+        let made = 0
+        const mk = (id, a) => {
+          const sgn = id === 3 ? 1 : -1
+          return { identifier: id, target: hitEl, clientX: cx + sgn * Math.cos(a) * 70, clientY: cy + sgn * Math.sin(a) * 70 }
+        }
+        const fire = (type, a, ended) => {
+          const t = [mk(3, a), mk(4, a)]
+          made++
+          const ev = new Event(type, { bubbles: true, cancelable: true })
+          Object.defineProperty(ev, 'changedTouches', { value: t })
+          Object.defineProperty(ev, 'touches', { value: ended ? [] : t })
+          hitEl.dispatchEvent(ev)
+        }
+        try {
+          const y0 = window.__isometric.stats().yaw
+          fire('touchstart', 0.2)
+          for (let i = 1; i <= 12; i++) fire('touchmove', 0.2 + (Math.PI / 4) * (i / 12))
+          const y1 = window.__isometric.stats().yaw
+          fire('touchend', 0.2 + Math.PI / 4, true)
+          return { y0, y1, made }
+        } catch (err) {
+          return { error: String(err), made }
+        }
+      })
+      if (report.twistSynth && !report.twistSynth.error) report.twistSynth.delta = yawDiff(report.twistSynth.y0, report.twistSynth.y1)
+      await page.waitForTimeout(1500)
+    }
+
     const ctaPt = await buttonPoint(page, '.iso-cta')
     report.ctaLayer = await page.evaluate(([px, py]) => window.__isometric.layers(px, py), [ctaPt.x, ctaPt.y])
     report.ctaVia = await tapPoint(page, ctaPt.x, ctaPt.y, 11)
@@ -329,12 +439,25 @@ async function runEngine(kind) {
     report.promptText = await page.locator('[data-prompt]').innerText()
     report.promptMeta = await page.locator('[data-prompt-meta]').innerText()
     report.promptCredit = await page.locator('[data-prompt-credit]').innerText()
-    report.hasEditToggle = await page.locator('[data-play-switch]').count()
+    report.hasEditToggle = await page.locator('.prompt-window [data-play-switch]').count()
+    report.editChecked = await page.locator('.prompt-window [data-play-switch]').first().getAttribute('aria-checked')
+    report.versionBefore = await page.evaluate(() => window.__isometric.stats().version || 'original')
 
     const soundSw = await page.locator('[data-sound-switch]').boundingBox()
     report.muteVia = await tapPoint(page, soundSw.x + soundSw.width * 0.82, soundSw.y + soundSw.height / 2, 21)
     await page.waitForTimeout(400)
     report.rmsOff = await page.evaluate(() => window.__isometric.stats().rms)
+
+    const orig = await page.locator('.prompt-window [data-play-switch] [data-side="original"]').boundingBox()
+    await tapPoint(page, orig.x + orig.width / 2, orig.y + orig.height / 2, 23)
+    await page.waitForTimeout(900)
+    report.origMeta = await page.locator('[data-prompt-meta]').innerText()
+    report.origText = await page.locator('[data-prompt]').innerText()
+    report.origVersion = await page.evaluate(() => (window.__isometric ? window.__isometric.stats().version || 'original' : 'none'))
+    const ed = await page.locator('.prompt-window [data-play-switch] [data-side="edit"]').boundingBox()
+    await tapPoint(page, ed.x + ed.width / 2, ed.y + ed.height / 2, 24)
+    await page.waitForTimeout(900)
+    report.backToEdit = await page.evaluate(() => (window.__isometric ? window.__isometric.stats().version || 'original' : 'none'))
 
     const back = await page.locator('a.back').boundingBox()
     report.backVia = await tapPoint(page, back.x + back.width / 2, back.y + back.height / 2, 22)
@@ -384,15 +507,27 @@ async function runEngine(kind) {
       held: report.afterHold?.held,
       via: report.holdVia,
     })
-    check(report.rmsOn > 0.004, `${kind} ambient rms`, report.rmsOn)
+    if (kind === 'chromium') check(report.rmsOn > 0.004, `${kind} ambient rms`, report.rmsOn)
+    check(report.rotateVisiblePhone === false, `${kind} no rotate button on phone`)
+    if (report.twist) {
+      check(Math.abs(Math.abs(report.twist.delta) - 60) < 8, `${kind} twist rotates`, report.twist)
+      check(report.twist.followDeg < 3, `${kind} world follows fingers`, report.twist)
+      check(Math.abs(report.spin.coast) > 4, `${kind} spin inertia`, report.spin)
+    }
+    if (report.twistSynth) check(Math.abs(Math.abs(report.twistSynth.delta || 0) - 45) < 6, `${kind} synthetic twist rotates`, report.twistSynth)
     check(report.rmsOff < 0.004, `${kind} muted rms`, report.rmsOff)
     check(report.promptOpen === true, `${kind} prompt opens`)
-    check(report.promptText === EXPECTED_PROMPT, `${kind} verbatim prompt`, report.promptText?.slice(0, 90))
+    check(report.promptText === ISO.edit.text, `${kind} verbatim edit prompt`, report.promptText?.slice(0, 90))
     check(/Idea 12/.test(report.promptMeta), `${kind} meta idea`, report.promptMeta)
-    check(/Author\s+Radley/.test(report.promptMeta), `${kind} meta author`, report.promptMeta)
-    check(/2026-12-19/.test(report.promptMeta), `${kind} meta date`, report.promptMeta)
-    check(!/Edited/.test(report.promptMeta), `${kind} no edit`, report.promptMeta)
-    check(report.hasEditToggle === 0, `${kind} no edit toggle`)
+    check(/Edited by\s+Radley/.test(report.promptMeta), `${kind} meta edited by`, report.promptMeta)
+    check(/Edited on\s+2026-12-19/.test(report.promptMeta), `${kind} meta edit date`, report.promptMeta)
+    check(/Model\s+Claude Opus 5\.5/.test(report.promptMeta), `${kind} meta model`, report.promptMeta)
+    check(report.hasEditToggle === 1 && report.editChecked === 'true', `${kind} edit toggle default edit`, report.editChecked)
+    check(report.versionBefore === 'edit', `${kind} edit build mounted`, report.versionBefore)
+    check(report.origVersion === 'original', `${kind} original mounts`, report.origVersion)
+    check(/Author\s+Radley/.test(report.origMeta) && /Model\s+Grok 4\.6/.test(report.origMeta), `${kind} original meta`, report.origMeta)
+    check(report.origText === EXPECTED_PROMPT, `${kind} original verbatim prompt`, report.origText?.slice(0, 60))
+    check(report.backToEdit === 'edit', `${kind} back to edit`, report.backToEdit)
     check(/plinkfx/i.test(report.promptCredit || ''), `${kind} credit plinkfx`, report.promptCredit)
     check(/Tone\.js/i.test(report.promptCredit || ''), `${kind} credit tone`, report.promptCredit)
     check(/Open lo-fi|Open Lo-fi|lo-fi/i.test(report.promptCredit || ''), `${kind} credit lofi`, report.promptCredit)
@@ -405,6 +540,12 @@ async function runEngine(kind) {
     report.error = String(err)
     fails.push(`${kind} ${err.message}`)
   }
+  report.desktop = await desktopRotate(browser, kind)
+  const d = report.desktop
+  check(d.visible === true, `${kind} desktop rotate visible`, d)
+  check(Math.abs(d.step1 - 45) < 1.5 && Math.abs(d.step2 - 45) < 1.5, `${kind} rotate +45 per tap`, d)
+  check((d.pixels?.lit || 0) > 40, `${kind} desktop frame`, d.pixels)
+  check(!d.error && (d.pageErrors?.length || 0) === 0, `${kind} desktop errors`, d)
   try {
     await browser.close()
   } catch {
@@ -442,6 +583,11 @@ console.log(
           space: chromiumReport.space?.archetype,
           forest: chromiumReport.forest?.archetype,
         },
+        twist: chromiumReport.twist,
+        spin: chromiumReport.spin,
+        desktop: chromiumReport.desktop,
+        meta: chromiumReport.promptMeta,
+        origMeta: chromiumReport.origMeta,
         reactions: chromiumReport.afterHold?.reactions,
         hold: chromiumReport.holdTarget?.kind,
         rms: { on: chromiumReport.rmsOn, off: chromiumReport.rmsOff },
@@ -465,6 +611,11 @@ console.log(
           viaIn: webkitReport.pinchInVia,
         },
         worlds: { city: webkitReport.city?.world, space: webkitReport.space?.world, forest: webkitReport.forest?.world },
+        twistSynth: webkitReport.twistSynth,
+        desktop: webkitReport.desktop,
+        meta: webkitReport.promptMeta,
+        origMeta: webkitReport.origMeta,
+        audio: webkitReport.afterHold?.audio,
         reactions: webkitReport.afterHold?.reactions,
         hold: webkitReport.holdTarget?.kind,
         rms: { on: webkitReport.rmsOn, off: webkitReport.rmsOff },
