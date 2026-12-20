@@ -6,7 +6,7 @@
 // 4. synthesized Web Audio for each action (unlock on touchstart/touchmove/touchend/pointerup/click until ctx is running; iPhone haptic fallback; honor the prompt-window Sound On/Off toggle)
 // 5. every idea is always dark Tron / Ice (techno, electric 80s: neon glow lines, near-black bg, grid/vector feel, synthy sound) plus a shared CRT tube texture (scanlines/phosphor, ice-blue palette unchanged) regardless of the style the prompt asks for
 // 6. wait for the shared template Start (isLive() in src/lib/play.js). Peek and stills skip it. Runner may show Start again after death. Homepage tiles (peek iframes and captured stills) must never draw in-game score / hits / best / counters — use showScoreHud() from src/lib/play.js; tile title and tagline stay readable on top of the preview.
-// 7. `author` (defaults to Radley). `model` is the AI model that built it, shown in the prompt window. Optional `edit: { text, date, model, author }` — at most one. An edited idea keeps both playable versions behind Original / Edit in the prompt window. Default is Edit. `src/specimens/<slug>.original.js` holds the original mount; the current specimen is the edit. Prompt text stays verbatim.
+// 7. `author` (defaults to Radley). `model` is the AI model that built it, shown in the prompt window. Optional `edit: { text, date, model, author, credits }` (edit credits replace the idea's credits in the Edit view) — at most one. An edited idea keeps both playable versions behind Original / Edit in the prompt window. Default is Edit. `src/specimens/<slug>.original.js` holds the original mount; the current specimen is the edit. Prompt text stays verbatim.
 //
 // {
 //   slug: 'example',
@@ -189,6 +189,20 @@ export const experiments = [
     author: 'Radley',
     date: '2026-11-24',
     model: 'Grok 4.6',
+    edit: {
+      text: 'I have this idea of water flowing vertically. Almost like a waterfall. The user can manipulate the water falling by drawing lines on the canvas. Could be straight lines, curved lines, any type of drawings pretty much which would make the flowing water react with real water physics. Physics examples: If the user were to make a hard straight line perpendicular to where the water falls then the water would splash off the line creating two more areas for the water to flow on either end. Oppositely, the user might draw gentle slides for the water to travel down creating minimal splash. If the user were to draw a bowl like line, then the water would collect until it couldn’t hold the water any more. Interaction details: the water would flow from the top middle of the screen. Create a UI gauge that would determine the pressure of the water. Three settings, Slow, medium, fast. The canvas can scroll vertically. Because the user can draw lines the vertical scroll must be controlled by two finger touch or arrow keys on a keyboard. Vertical scroll has a limit and at the bottom of the scroll is a pool of water with small sail boats that react to the water being poured on them. Use the plinkfx sound library for water sound fx. Credit them in the prompt window.',
+      date: '2026-12-19',
+      model: 'Claude Opus 5.5',
+      author: 'Radley',
+      credits: [
+        {
+          label: 'Sound',
+          name: 'plinkfx',
+          author: 'Maximilian Feix',
+          href: 'https://github.com/maximilianfeix/plinkfx',
+        },
+      ],
+    },
     hint: '',
     full: true,
     stillWait: 1400,

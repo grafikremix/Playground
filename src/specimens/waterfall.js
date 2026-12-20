@@ -1,121 +1,59 @@
-import { unlock, getContext, getMaster, silent, soundOn, canPlay } from '../lib/audio.js'
+import { unlock } from '../lib/audio.js'
 import { isLive } from '../lib/play.js'
 import { viewSize, watchFrame } from '../lib/canvas.js'
-import { render } from 'plinkfx/core'
-import { splash, waterDrop, oceanWave } from 'plinkfx/sounds'
-import SPH from './waterfall/js/SPH.js'
-import { createRenderer } from './waterfall/js/Renderer.js'
-import { createWebGPUFluid } from './waterfall/js/WebGPUFluid.js'
+import { createFluid, H } from './waterfall-edit/fluid.js'
+import { createBasin } from './waterfall-edit/basin.js'
+import { createWaterRenderer } from './waterfall-edit/render.js'
+import { createWaterSound } from './waterfall-edit/sound.js'
 
-const FLOW_PATCH = {
-  loop: true,
-  layers: [
-    { wave: 'pink', lp: 620, a: 0.4, h: 1.6, d: 0, gain: 0.55 },
-    { wave: 'brown', lp: 260, a: 0.5, h: 1.6, d: 0, gain: 0.8 },
-    { wave: 'noise', lp: 480, a: 0.35, h: 1.6, d: 0, gain: 0.2 },
-  ],
-  gain: 0.4,
-}
-
-const ICE = '#b7ecff'
-const ICE_SOFT = 'rgba(183,236,255,0.9)'
-const BG = '#02050c'
-const SCREENS = 4.2
-const DT = 1 / 60
-const POOL_MIN = 56
-const SPRINGS = 48
-const STROKE_R = 14
-const PREV_PRESS = { slow: 70, medium: 150, fast: 240 }
-const PRESS = {
-  slow: { rate: 35, speed: 70, spread: 7, ambient: 0.09 },
-  medium: { rate: 75, speed: 110, spread: 10, ambient: 0.12 },
-  fast: { rate: 120, speed: 155, spread: 14, ambient: 0.16 },
-}
-const TRIG_MAX = 4
+const SCREENS = 3
+const LINE_R = 7.5
+const STEP = 1 / 60
+const SUBSTEPS = 3
 const RATES = ['slow', 'medium', 'fast']
-const RATE_LABEL = { slow: 'Slow', medium: 'Med', fast: 'Fast' }
-const CANVAS_CSS =
-  'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;pointer-events:none;'
-
-function wantCanvasOnly() {
-  try {
-    return /(?:^|[?&])wfgl=0(?:&|$)/.test(location.search || '')
-  } catch {
-    return false
-  }
+const LABEL = { slow: 'Slow', medium: 'Med', fast: 'Fast' }
+const PRESSURE = {
+  slow: { rate: 60, row: 2, speed: 220 },
+  medium: { rate: 120, row: 2, speed: 420 },
+  fast: { rate: 210, row: 3, speed: 500 },
 }
-
-function withTimeout(promise, ms, label) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms)
-    Promise.resolve(promise).then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (err) => {
-        clearTimeout(timer)
-        reject(err)
-      },
-    )
-  })
-}
-
-function freshFluidCanvas() {
-  const canvas = document.createElement('canvas')
-  canvas.className = 'wf-fluid'
-  canvas.style.cssText = `${CANVAS_CSS}z-index:1;`
-  return canvas
-}
+const MIST_MAX = 320
+const ICE = '#b7ecff'
+const CANVAS_CSS = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;pointer-events:none;'
 
 function clamp(n, a, b) {
   return Math.max(a, Math.min(b, n))
 }
 
-function particleCap() {
+function capacity() {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
-  const memory = Number(navigator.deviceMemory) || 8
   const cores = Number(navigator.hardwareConcurrency) || 4
-  if (memory <= 3 || cores <= 4 || coarse) return coarse ? 1800 : 2400
-  return 3600
+  return coarse || cores <= 4 ? 1500 : 2200
 }
 
-function preferredDiameter(width, height) {
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
-  if (!coarse) return 36
-  return Math.round(Math.max(28, Math.min(34, Math.min(width, height) * 0.076)))
-}
-
-function distSeg(px, py, ax, ay, bx, by) {
+function segDist(px, py, ax, ay, bx, by) {
   const dx = bx - ax
   const dy = by - ay
   const l2 = dx * dx + dy * dy || 1
-  let t = ((px - ax) * dx + (py - ay) * dy) / l2
-  t = clamp(t, 0, 1)
-  const x = ax + dx * t
-  const y = ay + dy * t
-  return { t, x, y, d: Math.hypot(px - x, py - y) }
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1)
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t))
 }
 
-function rdp(pts, eps = 2.6) {
+function simplify(pts, eps) {
   if (pts.length < 3) return pts.slice()
   let max = 0
   let idx = 0
   const a = pts[0]
   const b = pts[pts.length - 1]
   for (let i = 1; i < pts.length - 1; i++) {
-    const d = distSeg(pts[i].x, pts[i].y, a.x, a.y, b.x, b.y).d
+    const d = segDist(pts[i].x, pts[i].y, a.x, a.y, b.x, b.y)
     if (d > max) {
       max = d
       idx = i
     }
   }
-  if (max > eps) {
-    const left = rdp(pts.slice(0, idx + 1), eps)
-    const right = rdp(pts.slice(idx), eps)
-    return left.slice(0, -1).concat(right)
-  }
-  return [a, b]
+  if (max <= eps) return [a, b]
+  return simplify(pts.slice(0, idx + 1), eps).slice(0, -1).concat(simplify(pts.slice(idx), eps))
 }
 
 function chaikin(pts) {
@@ -131,1079 +69,729 @@ function chaikin(pts) {
   return out
 }
 
-function smoothStroke(raw) {
+function smooth(raw) {
   const pts = []
   for (const p of raw) {
     const last = pts[pts.length - 1]
-    if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 2.2) pts.push({ x: p.x, y: p.y })
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 2) pts.push({ x: p.x, y: p.y })
   }
   if (pts.length < 2) return pts
-  return rdp(chaikin(chaikin(pts)), 2.4)
+  return simplify(chaikin(chaikin(pts)), 0.9)
+}
+
+function strokeLength(pts) {
+  let L = 0
+  for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+  return L
 }
 
 export function mount(stage, { still, peek } = {}) {
   const preview = !!(still || peek)
-  let stopped = false
-  let stopInner = () => {}
-
   const wrap = document.createElement('div')
-  wrap.className = 'wf-wrap'
+  wrap.className = 'wf-wrap wfe'
   wrap.style.cssText =
     'position:absolute;inset:0;width:100%;height:100%;touch-action:none;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;background:#02050c;'
-
   const bg = document.createElement('canvas')
-  const overlay = document.createElement('canvas')
-  let fluid = freshFluidCanvas()
   bg.className = 'wf-bg'
-  overlay.className = 'wf-overlay'
   bg.style.cssText = `${CANVAS_CSS}z-index:0;`
-  overlay.style.cssText = `${CANVAS_CSS}z-index:2;cursor:crosshair;`
-
+  const water = document.createElement('canvas')
+  water.className = 'wf-fluid'
+  water.style.cssText = `${CANVAS_CSS}z-index:1;`
+  const overlay = document.createElement('canvas')
+  overlay.className = 'wf-overlay'
+  overlay.style.cssText = `${CANVAS_CSS}z-index:2;`
   const hit = document.createElement('div')
   hit.className = 'wf-hit'
   hit.setAttribute('aria-hidden', 'true')
-
   const hud = document.createElement('div')
-  hud.className = 'wf-hud'
+  hud.className = 'wf-hud wfe-hud'
   hud.innerHTML = `
-    <div class="wf-bar">
-      <div
-        class="wf-slider"
-        role="slider"
-        tabindex="0"
-        aria-label="Pressure"
-        aria-valuemin="0"
-        aria-valuemax="2"
-        aria-valuenow="1"
-        aria-valuetext="Med"
-      >
-        <p class="wf-slider-k">Pressure</p>
-        <div class="wf-slider-track">
-          <span class="wf-tick" data-notch="0"></span>
-          <span class="wf-tick" data-notch="1"></span>
-          <span class="wf-tick" data-notch="2"></span>
-          <span class="wf-thumb"></span>
+    <div class="wfe-bar">
+      <div class="wfe-gauge" role="slider" tabindex="0" aria-label="Pressure" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1" aria-valuetext="Med">
+        <div class="wfe-track">
+          <span class="wfe-notch" style="left:0%"></span>
+          <span class="wfe-notch" style="left:50%"></span>
+          <span class="wfe-notch" style="left:100%"></span>
+          <span class="wfe-fill"></span>
+          <span class="wfe-knob"></span>
         </div>
-        <div class="wf-slider-labels" aria-hidden="true">
-          <span>Slow</span><span>Med</span><span>Fast</span>
+        <div class="wfe-labels" aria-hidden="true">
+          <span data-rate="slow">Slow</span><span data-rate="medium">Med</span><span data-rate="fast">Fast</span>
         </div>
       </div>
-      <button type="button" class="wf-undo" aria-label="Undo">Undo</button>
-      <button type="button" class="wf-reset" aria-label="Reset">Reset</button>
+      <span class="wfe-rule" aria-hidden="true"></span>
+      <button type="button" class="wfe-btn wfe-undo">Undo</button>
+      <span class="wfe-rule" aria-hidden="true"></span>
+      <button type="button" class="wfe-btn wfe-reset">Reset</button>
     </div>`
-
-  if (preview) wrap.append(bg, fluid, overlay, hit)
-  else wrap.append(bg, fluid, overlay, hit, hud)
+  if (preview) wrap.append(bg, water, overlay)
+  else wrap.append(bg, water, overlay, hit, hud)
   stage.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;'
   stage.replaceChildren(wrap)
 
   const frame = stage.closest('.stage-frame') || stage
   const bctx = bg.getContext('2d', { alpha: false })
-  const octx = overlay.getContext('2d', { alpha: true })
-  const first = viewSize(frame)
-  const maxParticles = particleCap()
-  const diameter = preferredDiameter(first.w || 390, first.h || 844)
-  const padding = diameter * 0.45
-  const simulation = new SPH({
-    width: first.w || 390,
-    height: (first.h || 844) * SCREENS,
-    maxParticles,
-    smoothingRadius: 32,
-    boundaryPadding: padding,
-  })
-  simulation.particleRadius = diameter * 0.32
-
-  let renderer = createRenderer(fluid, maxParticles, { force2d: true })
-  if (!renderer) {
-    fluid = freshFluidCanvas()
-    wrap.insertBefore(fluid, overlay)
-    renderer = createRenderer(fluid, maxParticles, { force2d: true })
+  const octx = overlay.getContext('2d')
+  const maxN = capacity()
+  const fluid = createFluid({ max: maxN })
+  const basin = createBasin()
+  const sound = createWaterSound()
+  let renderer = null
+  try {
+    renderer = createWaterRenderer(water, maxN * 3 + MIST_MAX)
+  } catch (err) {
+    console.warn('waterfall: drawing water with canvas 2d', err)
+    const flat = water.cloneNode()
+    water.replaceWith(flat)
+    renderer = createWaterRenderer(flat, maxN * 3 + MIST_MAX, { force2d: true })
   }
-  if (!renderer) {
-    renderer = {
-      backend: 'none',
-      setCamera() {},
-      setParticleDiameter() {},
-      resize() {},
-      render() {},
-    }
-  }
-  renderer.setParticleDiameter?.(diameter)
 
-  stopInner = run({
-    wrap,
-    hit,
-    frame,
-    bg,
-    overlay,
-    getFluid: () => fluid,
-    setFluid: (next) => {
-      fluid = next
-    },
-    bctx,
-    octx,
-    hud,
-    preview,
-    simulation,
-    renderer,
-    solverPath: 'cpu+canvas',
-    maxParticles,
-    diameter,
-  })
+  const gauge = hud.querySelector('.wfe-gauge')
+  const track = hud.querySelector('.wfe-track')
+  const knob = hud.querySelector('.wfe-knob')
+  const fill = hud.querySelector('.wfe-fill')
 
-  return () => {
-    stopped = true
-    stopInner()
-  }
-}
-
-function run({
-  wrap,
-  hit,
-  frame,
-  bg,
-  overlay,
-  getFluid,
-  setFluid,
-  bctx,
-  octx,
-  hud,
-  preview,
-  simulation,
-  renderer,
-  solverPath,
-  maxParticles,
-  diameter,
-}) {
-  const cpuSim = simulation
-  let fluid = getFluid()
   let w = 390
   let h = 844
+  let dpr = 1
   let worldH = h * SCREENS
   let camY = 0
-  let dpr = 1
+  let camV = 0
+  let camGoal = null
+  let pressure = 'medium'
   const strokes = []
-  const segs = []
+  let drawing = null
+  let drawStart = 0
+  let lastLineSync = 0
+  const mist = []
   const pointers = new Map()
   let mode = 'idle'
-  let drawing = null
-  let scrollY = 0
-  let pressure = 'medium'
+  let scrollRef = 0
+  let lastScrollT = 0
   let raf = 0
   let last = performance.now()
   let acc = 0
   let emitAcc = 0
-  let spawned = 0
-  let spawnT0 = performance.now()
-  let fpsEma = 60
-  let vol = 0
-  let poolBase = POOL_MIN
-  const pool = new Float32Array(SPRINGS)
-  const poolV = new Float32Array(SPRINGS)
-  const boats = []
-  const buffers = new Map()
-  const trigs = []
-  let analyser = null
-  let bus = null
-  let limiter = null
-  let flowGain = null
-  let flowFilt = null
-  let flowSrc = null
-  let flowLfo = 0
-  let rmsPeak = 0
-  const rmsBuf = new Uint8Array(128)
-  let gpuPull = 0
-  let renderScale = 1
-  let lastQuality = 0
-  let glFails = 0
-  const canvasCss = CANVAS_CSS
+  let fps = 60
+  let landing = 0
+  let time = 0
+  let drawn = 0
+  let painted = 0
+  let simMs = 0
+  let paintMs = 0
+  let undos = 0
+  let resets = 0
 
-  function live() {
-    return isLive()
-  }
+  const live = () => isLive()
 
-  function hudInset() {
-    if (preview || !hud?.isConnected) return 0
+  function hudH() {
+    if (preview || !hud.isConnected) return 0
     return Math.ceil(hud.getBoundingClientRect().height)
   }
 
   function maxCam() {
-    return Math.max(0, worldH - h + hudInset())
+    return Math.max(0, worldH - (h - hudH()))
   }
 
   function setCam(y) {
     camY = clamp(y, 0, maxCam())
-    renderer.setCamera?.(camY)
-    simulation.setCamera?.(camY)
   }
 
-  function rebuildSegs() {
-    segs.length = 0
-    for (const s of strokes) {
-      for (const g of s.segs) segs.push(g)
+  function syncLines() {
+    const list = []
+    const add = (pts) => {
+      for (let i = 0; i < pts.length - 1; i++) list.push({ ax: pts[i].x, ay: pts[i].y, bx: pts[i + 1].x, by: pts[i + 1].y })
     }
-    const rad = (simulation.particleRadius || diameter * 0.32) + STROKE_R * 0.52
-    simulation.setCapsules?.(segs, rad)
+    for (const s of strokes) add(s.pts)
+    if (drawing && drawing.length > 1) add(smooth(drawing))
+    fluid.setLines(list, LINE_R)
   }
 
-  function resetPool() {
-    pool.fill(0)
-    poolV.fill(0)
-    vol = 0
-    poolBase = POOL_MIN
-    simulation.setFloor?.(worldH - poolBase)
+  function commitStroke(raw) {
+    const pts = smooth(raw)
+    if (pts.length < 2 || strokeLength(pts) < 14) return false
+    strokes.push({ pts, born: time })
+    drawn++
+    return true
   }
 
-  function resetBoats() {
-    boats.length = 0
-    for (let i = 0; i < 4; i++) {
-      boats.push({
-        x: w * (0.16 + i * 0.22),
-        vx: (i % 2 ? 8 : -6) * 0.15,
-        bob: 0,
-        vb: 0,
-        a: 0,
-        _y: worldH - poolBase,
+  function undo() {
+    if (!strokes.length) return
+    strokes.pop()
+    undos++
+    syncLines()
+  }
+
+  function reset() {
+    strokes.length = 0
+    drawing = null
+    pointers.clear()
+    mode = 'idle'
+    fluid.clear()
+    mist.length = 0
+    basin.reset()
+    camV = 0
+    camGoal = null
+    setCam(0)
+    emitAcc = 0
+    resets++
+    syncLines()
+    if (preview) seedDemo()
+  }
+
+  function seedDemo() {
+    const cx = w * 0.5
+    const bowl = []
+    for (let k = 0; k <= 14; k++) {
+      const a = (Math.PI * k) / 14
+      bowl.push({ x: cx + 145 - Math.cos(a) * 56, y: 300 + Math.sin(a) * 46 })
+    }
+    strokes.push({ pts: smooth([{ x: cx - 45, y: 160 }, { x: cx + 45, y: 160 }]), born: 0 })
+    strokes.push({ pts: smooth(bowl), born: 0 })
+    strokes.push({ pts: smooth([{ x: cx - 185, y: 290 }, { x: cx - 110, y: 330 }, { x: cx - 45, y: 385 }]), born: 0 })
+    syncLines()
+  }
+
+  function setPressure(next) {
+    if (!PRESSURE[next]) return
+    pressure = next
+    const i = RATES.indexOf(next)
+    knob.style.left = `${i * 50}%`
+    fill.style.width = `${i * 50}%`
+    gauge.setAttribute('aria-valuenow', String(i))
+    gauge.setAttribute('aria-valuetext', LABEL[next])
+    hud.querySelectorAll('.wfe-labels span').forEach((s) => s.classList.toggle('is-on', s.dataset.rate === next))
+  }
+
+  function pressureFromX(clientX) {
+    const r = track.getBoundingClientRect()
+    const t = r.width > 0 ? (clientX - r.left) / r.width : 0.5
+    setPressure(RATES[Math.round(clamp(t, 0, 1) * 2)])
+  }
+
+  function emit(dt) {
+    // Rows leave the nozzle one rest-spacing apart, so the jet starts as calm water, not compressed.
+    const p = PRESSURE[pressure]
+    emitAcc += (p.rate / p.row) * dt
+    while (emitAcc >= 1) {
+      emitAcc -= 1
+      const lag = emitAcc / (p.rate / p.row)
+      for (let k = 0; k < p.row; k++) {
+        const off = (k - (p.row - 1) / 2) * 7 + (Math.random() - 0.5) * 1.5
+        if (fluid.add(w * 0.5 + off, 10 + p.speed * lag, off * 1.2, p.speed) < 0) {
+          emitAcc = 0
+          return
+        }
+      }
+    }
+  }
+
+  function spray(x, y, energy, nx, ny, count) {
+    for (let k = 0; k < count && mist.length < MIST_MAX; k++) {
+      const side = Math.random() < 0.5 ? -1 : 1
+      const tx = -ny * side
+      const ty = nx * side
+      const sp = energy * (0.18 + Math.random() * 0.25)
+      mist.push({
+        x,
+        y,
+        vx: tx * sp + nx * sp * 0.6 + (Math.random() - 0.5) * 60,
+        vy: ty * sp + ny * sp * 0.6 - Math.random() * 80,
+        life: 0.7 + Math.random() * 0.5,
+        max: 1,
       })
     }
   }
 
-  function addStroke(points) {
-    const pts2 = smoothStroke(points)
-    if (pts2.length < 2) return null
-    const strokeSegs = []
-    for (let i = 0; i < pts2.length - 1; i++) {
-      strokeSegs.push({ ax: pts2[i].x, ay: pts2[i].y, bx: pts2[i + 1].x, by: pts2[i + 1].y })
+  function stepMist(dt) {
+    let k = 0
+    for (let i = 0; i < mist.length; i++) {
+      const m = mist[i]
+      m.vy += 700 * dt
+      m.vx *= 0.97
+      m.vy *= 0.985
+      m.x += m.vx * dt
+      m.y += m.vy * dt
+      m.life -= dt * 0.9
+      if (m.life > 0 && m.y < basin.surfaceY(m.x) + 4) mist[k++] = m
     }
-    strokes.push({ pts: pts2, segs: strokeSegs })
-    rebuildSegs()
-    return strokes[strokes.length - 1]
+    mist.length = k
   }
 
-  function seedDemo() {
-    strokes.length = 0
-    const cx = w * 0.5
-    addStroke([
-      { x: cx - 118, y: 168 },
-      { x: cx + 118, y: 168 },
-    ])
-    addStroke([
-      { x: cx - 78, y: 310 },
-      { x: cx - 62, y: 372 },
-      { x: cx, y: 396 },
-      { x: cx + 62, y: 372 },
-      { x: cx + 78, y: 310 },
-    ])
-    addStroke([
-      { x: cx + 40, y: 470 },
-      { x: cx + 150, y: 560 },
-    ])
+  const env = {
+    audit: true,
+    floorY: (x) => basin.surfaceY(x),
+    dyn: [],
+    onMerge(x, vx, vy) {
+      const e = basin.merge(x, vx, vy)
+      landing += 1
+      if (e > 520 && Math.random() < 0.35) spray(x, basin.surfaceY(x) - 2, e * 0.55, 0, -1, 2)
+    },
+    onImpact(x, y, energy, perp, nx, ny) {
+      if (energy > 340 && perp > 0.6 && Math.random() < 0.5) spray(x, y, energy, nx, ny, perp > 0.9 ? 2 : 1)
+      if (Math.random() < 0.05) sound.impact(energy, perp)
+      else if (energy < 260 && energy > 90 && Math.random() < 0.004) sound.drip()
+    },
+    onDynHit(id, x, y, jx, jy, imp) {
+      basin.hitBoat(id, x, y, jx, jy, imp)
+      if (imp > 260 && Math.random() < 0.03) sound.boat()
+    },
   }
 
-  function poolY(x) {
-    const u = clamp(x / w, 0, 0.999) * (SPRINGS - 1)
-    const i = u | 0
-    const f = u - i
-    const wave = pool[i] * (1 - f) + pool[Math.min(SPRINGS - 1, i + 1)] * f
-    return worldH - (poolBase + wave)
-  }
-
-  function splashPool(x, amp) {
-    const u = clamp(x / w, 0, 0.999) * (SPRINGS - 1)
-    const i = u | 0
-    poolV[i] += amp
-    if (i > 0) poolV[i - 1] += amp * 0.4
-    if (i < SPRINGS - 1) poolV[i + 1] += amp * 0.4
-  }
-
-  function mergeAt(x, energy) {
-    vol += 1
-    const rise = (diameter * 0.42 * diameter * 0.42) / Math.max(80, w)
-    poolBase = Math.min(worldH - 10, POOL_MIN + vol * rise)
-    splashPool(x, Math.min(10, 0.012 * energy + 0.35))
-    simulation.setFloor?.(worldH - poolBase)
-    for (const b of boats) {
-      if (Math.abs(b.x - x) < 42) {
-        b.vx += (Math.random() - 0.5) * 4
-        b.vb -= Math.min(18, energy * 0.025)
-        b.a += x < b.x ? 0.02 : -0.02
-      }
+  function tick(dt) {
+    if (drawing && performance.now() - lastLineSync > 40) {
+      lastLineSync = performance.now()
+      syncLines()
     }
-    if (energy > 180) sfxSplash(energy)
-    else if (energy > 80 && Math.random() < 0.18) sfxDrip()
-    else sfxLap()
+    emit(dt)
+    env.dyn = basin.capsules()
+    fluid.step(dt, SUBSTEPS, env)
+    basin.step(dt)
+    stepMist(dt)
+    time += dt
   }
 
-  function noteTrig() {
-    const now = performance.now()
-    while (trigs.length && now - trigs[0] > 1000) trigs.shift()
-    if (trigs.length >= TRIG_MAX) return false
-    if (trigs.length && now - trigs[trigs.length - 1] < 220) return false
-    trigs.push(now)
-    return true
+  function falling() {
+    let n = 0
+    for (let i = 0; i < fluid.count; i++) if (fluid.vy[i] > 260) n++
+    return n
   }
 
-  function trigPerSec() {
-    const now = performance.now()
-    while (trigs.length && now - trigs[0] > 1000) trigs.shift()
-    return trigs.length
-  }
-
-  function stepPool(hdt) {
-    const k = 36
-    const damp = 0.16
-    const spread = 0.32
-    for (let i = 0; i < SPRINGS; i++) {
-      const left = pool[i > 0 ? i - 1 : i]
-      const right = pool[i < SPRINGS - 1 ? i + 1 : i]
-      const force = -k * pool[i] + (left + right - 2 * pool[i]) * spread * 50
-      poolV[i] = (poolV[i] + force * hdt) * (1 - damp)
-      pool[i] = clamp(pool[i] + poolV[i] * hdt, -18, 22)
-    }
-  }
-
-  function stepBoats(hdt) {
-    for (const b of boats) {
-      const yL = poolY(b.x - 18)
-      const yR = poolY(b.x + 18)
-      const y = (yL + yR) * 0.5
-      const slope = Math.atan2(yR - yL, 36)
-      b.a += (slope * 0.75 - b.a) * 5 * hdt
-      b.vx += slope * 22 * hdt
-      b.vx *= 0.988
-      b.x = clamp(b.x + b.vx * hdt, 28, w - 28)
-      b.vb += (-b.bob * 16 - b.vb * 2.2) * hdt
-      b.bob = clamp(b.bob + b.vb * hdt, -10, 10)
-      b._y = y + b.bob
-    }
-  }
-
-  function emit(hdt) {
-    if (!live() && !preview) return
-    const p = PRESS[pressure]
-    emitAcc += p.rate * hdt
-    while (emitAcc >= 1) {
-      emitAcc -= 1
-      const jx = (Math.random() - 0.5) * p.spread
-      const ok = simulation.addParticle(
-        w * 0.5 + jx,
-        22 + Math.random() * 6,
-        jx * 1.4,
-        p.speed * (0.88 + Math.random() * 0.18),
-      )
-      if (ok) spawned += 1
-    }
-  }
-
-  function drainPool() {
-    const floor = worldH - poolBase + 6
-    simulation.drainBelow?.(floor, (x, energy) => mergeAt(x, energy))
-  }
-
-  function audioGraph() {
-    const ac = getContext()
-    const master = getMaster()
-    if (!ac || !master || silent()) return null
-    if (!bus || bus.context !== ac) {
-      bus = ac.createGain()
-      bus.gain.value = 0.55
-      if (typeof ac.createDynamicsCompressor === 'function') {
-        limiter = ac.createDynamicsCompressor()
-        limiter.threshold.value = -24
-        limiter.knee.value = 10
-        limiter.ratio.value = 14
-        limiter.attack.value = 0.003
-        limiter.release.value = 0.26
-      } else {
-        limiter = ac.createGain()
-        limiter.gain.value = 0.7
-      }
-      analyser = ac.createAnalyser()
-      analyser.fftSize = 256
-      analyser.smoothingTimeConstant = 0.55
-      bus.connect(limiter)
-      limiter.connect(analyser)
-      limiter.connect(master)
-    }
-    return ac
-  }
-
-  function bufFor(name, sound) {
-    const ac = audioGraph()
-    if (!ac) return null
-    if (buffers.has(name)) return buffers.get(name)
-    try {
-      const samples = render(sound, { seed: 1, sampleRate: ac.sampleRate || 44100 })
-      const buf = ac.createBuffer(1, samples.length, ac.sampleRate || 44100)
-      buf.getChannelData(0).set(samples)
-      buffers.set(name, buf)
-      return buf
-    } catch {
-      return null
-    }
-  }
-
-  function playSoft(name, sound, amp, { rate = 1, lp = 720, attack = 0.05, dur = 0.9 } = {}) {
-    if (!canPlay()) return
-    const ac = audioGraph()
-    if (!ac || !bus) return
-    const buf = bufFor(name, sound)
-    if (!buf) return
-    try {
-      const src = ac.createBufferSource()
-      src.buffer = buf
-      src.playbackRate.value = rate
-      const f = ac.createBiquadFilter()
-      f.type = 'lowpass'
-      f.frequency.value = lp
-      f.Q.value = 0.5
-      const g = ac.createGain()
-      const t = ac.currentTime
-      g.gain.setValueAtTime(0.0001, t)
-      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, amp), t + attack)
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
-      src.connect(f)
-      f.connect(g)
-      g.connect(bus)
-      src.start()
-    } catch {
-      /* audio optional */
-    }
-  }
-
-  function ensureFlow() {
-    if (flowSrc || silent() || !canPlay()) return
-    const ac = audioGraph()
-    if (!ac || !bus) return
-    const buf = bufFor('flowBed', FLOW_PATCH)
-    const wave = bufFor('ocean', oceanWave)
-    if (!buf) return
-    try {
-      const src = ac.createBufferSource()
-      src.buffer = buf
-      src.loop = true
-      flowFilt = ac.createBiquadFilter()
-      flowFilt.type = 'lowpass'
-      flowFilt.frequency.value = 460
-      flowFilt.Q.value = 0.35
-      const flowFilt2 = ac.createBiquadFilter()
-      flowFilt2.type = 'lowpass'
-      flowFilt2.frequency.value = 380
-      flowFilt2.Q.value = 0.4
-      flowGain = ac.createGain()
-      flowGain.gain.value = 0.0001
-      src.connect(flowFilt)
-      flowFilt.connect(flowFilt2)
-      flowFilt2.connect(flowGain)
-      flowGain.connect(bus)
-      src.start()
-      flowSrc = src
-      if (wave) {
-        const src2 = ac.createBufferSource()
-        src2.buffer = wave
-        src2.loop = true
-        const g2 = ac.createGain()
-        g2.gain.value = 0.35
-        const f2 = ac.createBiquadFilter()
-        f2.type = 'lowpass'
-        f2.frequency.value = 420
-        src2.connect(f2)
-        f2.connect(g2)
-        g2.connect(flowGain)
-        src2.start()
-      }
-    } catch {
-      flowSrc = null
-    }
-  }
-
-  function sfxSplash(energy) {
-    if (!noteTrig()) return
-    unlock()
-    ensureFlow()
-    const amp = clamp(0.02 + energy / 14000, 0.02, 0.055)
-    playSoft('splash', splash, amp, { rate: 0.62 + Math.random() * 0.22, lp: 520, attack: 0.08, dur: 1.15 })
-  }
-
-  function sfxDrip() {
-    if (!noteTrig()) return
-    unlock()
-    playSoft('drip', waterDrop, 0.018, { rate: 0.55 + Math.random() * 0.3, lp: 480, attack: 0.1, dur: 0.7 })
-  }
-
-  function sfxLap() {
-    if (Math.random() > 0.28) return
-    if (!noteTrig()) return
-    unlock()
-    ensureFlow()
-    playSoft('lap', oceanWave, 0.03, { rate: 0.58 + Math.random() * 0.22, lp: 400, attack: 0.14, dur: 1.6 })
-  }
-
-  function tickAmbient() {
-    if (!soundOn() || silent()) {
-      try {
-        flowGain?.gain.setTargetAtTime(0.0001, getContext()?.currentTime || 0, 0.12)
-      } catch {
-        /* */
-      }
-      return
-    }
-    ensureFlow()
-    if (!flowGain || !getContext()) return
-    try {
-      const t = getContext().currentTime
-      flowLfo += 0.012
-      const p = PRESS[pressure]
-      const flowAmt = clamp(simulation.count / 110 + p.rate / 180, 0.25, 1)
-      const g = p.ambient * 0.42 * flowAmt * (0.86 + Math.sin(flowLfo) * 0.14)
-      flowGain.gain.setTargetAtTime(g, t, 0.28)
-      flowFilt?.frequency.setTargetAtTime(400 + p.rate * 0.7, t, 0.35)
-    } catch {
-      /* */
-    }
-  }
-
-  function readRms() {
-    if (!analyser) return 0
-    try {
-      analyser.getByteTimeDomainData(rmsBuf)
-      let s = 0
-      for (let i = 0; i < rmsBuf.length; i++) {
-        const v = (rmsBuf[i] - 128) / 128
-        s += v * v
-      }
-      const r = Math.sqrt(s / rmsBuf.length)
-      if (r > rmsPeak) rmsPeak = r
-      return r
-    } catch {
-      return 0
-    }
-  }
-
-  function size2d(canvas, ctx, width, height, ratio) {
-    const bw = Math.max(1, Math.round(width * ratio))
-    const bh = Math.max(1, Math.round(height * ratio))
-    if (canvas.width !== bw) canvas.width = bw
-    if (canvas.height !== bh) canvas.height = bh
-    canvas.style.width = `${width}px`
-    canvas.style.height = `${height}px`
+  function size2d(canvas, ctx, ratio) {
+    canvas.width = Math.max(1, Math.round(w * ratio))
+    canvas.height = Math.max(1, Math.round(h * ratio))
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-  }
-
-  function drawBoat(b) {
-    const x = b.x
-    const y = (b._y || poolY(b.x)) - camY
-    if (y < -40 || y > h + 40) return
-    octx.save()
-    octx.translate(x, y)
-    octx.rotate(b.a)
-    octx.strokeStyle = ICE
-    octx.fillStyle = 'rgba(183,236,255,0.18)'
-    octx.lineWidth = 1.5
-    octx.beginPath()
-    octx.moveTo(-20, 5)
-    octx.quadraticCurveTo(0, 16, 20, 5)
-    octx.lineTo(14, -1)
-    octx.lineTo(-14, -1)
-    octx.closePath()
-    octx.fill()
-    octx.stroke()
-    octx.beginPath()
-    octx.moveTo(-1, -1)
-    octx.lineTo(-1, -28)
-    octx.stroke()
-    octx.beginPath()
-    octx.moveTo(-1, -28)
-    octx.lineTo(16, -8)
-    octx.lineTo(-1, -5)
-    octx.closePath()
-    octx.fill()
-    octx.stroke()
-    octx.restore()
-  }
-
-  function paintBg() {
-    bctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    bctx.fillStyle = BG
-    bctx.fillRect(0, 0, w, h)
-    bctx.save()
-    bctx.translate(0, -camY)
-    bctx.strokeStyle = 'rgba(183,236,255,0.08)'
-    bctx.lineWidth = 1
-    const g0 = ((camY / 96) | 0) * 96
-    for (let y = g0; y <= camY + h + 96; y += 96) {
-      bctx.beginPath()
-      bctx.moveTo(0, y)
-      bctx.lineTo(w, y)
-      bctx.stroke()
-    }
-    bctx.beginPath()
-    bctx.moveTo(w * 0.5 - 10, 8)
-    bctx.lineTo(w * 0.5 + 10, 8)
-    bctx.lineTo(w * 0.5, 18)
-    bctx.closePath()
-    bctx.strokeStyle = ICE
-    bctx.stroke()
-    bctx.beginPath()
-    bctx.moveTo(0, worldH)
-    for (let i = 0; i < SPRINGS; i++) {
-      const x = (i / (SPRINGS - 1)) * w
-      bctx.lineTo(x, worldH - (poolBase + pool[i]))
-    }
-    bctx.lineTo(w, worldH)
-    bctx.closePath()
-    bctx.fillStyle = 'rgba(183,236,255,0.55)'
-    bctx.fill()
-    bctx.restore()
-  }
-
-  function paintOverlay() {
-    octx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    octx.clearRect(0, 0, w, h)
-    octx.save()
-    octx.translate(0, -camY)
-    octx.lineJoin = 'round'
-    octx.lineCap = 'round'
-    octx.strokeStyle = ICE
-    octx.shadowColor = 'transparent'
-    octx.shadowBlur = 0
-    octx.lineWidth = STROKE_R * 1.05
-    for (const s of strokes) {
-      if (s.pts.length < 2) continue
-      octx.beginPath()
-      octx.moveTo(s.pts[0].x, s.pts[0].y)
-      for (let i = 1; i < s.pts.length; i++) octx.lineTo(s.pts[i].x, s.pts[i].y)
-      octx.stroke()
-    }
-    if (drawing && drawing.length > 1) {
-      octx.globalAlpha = 0.7
-      octx.beginPath()
-      octx.moveTo(drawing[0].x, drawing[0].y)
-      for (let i = 1; i < drawing.length; i++) octx.lineTo(drawing[i].x, drawing[i].y)
-      octx.stroke()
-      octx.globalAlpha = 1
-    }
-    octx.shadowBlur = 0
-    octx.beginPath()
-    octx.moveTo(0, worldH - (poolBase + pool[0]))
-    for (let i = 1; i < SPRINGS; i++) {
-      const x = (i / (SPRINGS - 1)) * w
-      octx.lineTo(x, worldH - (poolBase + pool[i]))
-    }
-    octx.strokeStyle = ICE_SOFT
-    octx.lineWidth = 1.4
-    octx.stroke()
-    for (const b of boats) drawBoat(b)
-    octx.restore()
-  }
-
-  function swapFluidCanvas(next) {
-    const prev = fluid
-    next.className = 'wf-fluid'
-    next.style.cssText = `${canvasCss}z-index:1;`
-    prev.replaceWith(next)
-    fluid = next
-    setFluid?.(next)
-  }
-
-  function restoreCpuSim() {
-    if (simulation === cpuSim) return
-    try {
-      cpuSim.clear?.()
-      const n = Math.min(simulation.count || 0, cpuSim.maxParticles || 0)
-      for (let i = 0; i < n; i++) {
-        cpuSim.addParticle(
-          simulation.x[i],
-          simulation.y[i],
-          simulation.vx?.[i] || 0,
-          simulation.vy?.[i] || 0,
-        )
-      }
-    } catch {
-      /* copy is best-effort */
-    }
-    try {
-      simulation.destroy?.()
-    } catch {
-      /* */
-    }
-    simulation = cpuSim
-    rebuildSegs()
-  }
-
-  function fallbackToCanvas(reason) {
-    if (renderer?.backend === 'Canvas 2D' && simulation === cpuSim) return false
-    console.warn('waterfall falling back to Canvas 2D', reason || '')
-    try {
-      restoreCpuSim()
-      const next = freshFluidCanvas()
-      const drawn = createRenderer(next, maxParticles, { force2d: true })
-      if (!drawn) return false
-      swapFluidCanvas(next)
-      renderer = drawn
-      renderer.setParticleDiameter(diameter)
-      solverPath = 'cpu+canvas'
-      glFails = 0
-      layout()
-      return true
-    } catch (err) {
-      console.error('waterfall canvas fallback failed', err)
-      return false
-    }
-  }
-
-  function draw() {
-    try {
-      paintBg()
-    } catch (err) {
-      console.error('waterfall bg', err)
-    }
-    try {
-      renderer.setCamera?.(camY)
-      renderer.render(simulation)
-      glFails = 0
-    } catch (err) {
-      console.error('waterfall fluid', err)
-      glFails += 1
-      if (glFails >= 2) fallbackToCanvas(err)
-    }
-    try {
-      paintOverlay()
-    } catch (err) {
-      console.error('waterfall overlay', err)
-    }
-  }
-
-  function pixelRatio() {
-    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
-    const cap = coarse ? 1 : 1.25
-    return Math.min(window.devicePixelRatio || 1, cap) * renderScale
   }
 
   function layout() {
     const box = viewSize(frame)
     if (box.w < 2 || box.h < 2) return
+    const prevW = w
     w = box.w
     h = box.h
-    dpr = pixelRatio()
-    worldH = h * SCREENS
-    size2d(bg, bctx, w, h, dpr)
-    size2d(overlay, octx, w, h, dpr)
-    simulation.resize(w, worldH, dpr)
-    simulation.setBoundaryPadding?.(diameter * 0.45)
-    if (renderer !== simulation) renderer.resize(w, h, dpr)
-    simulation.setView?.(w, h, dpr, camY)
-    renderer.setParticleDiameter?.(diameter)
-    renderer.setCamera?.(camY)
+    dpr = Math.min(window.devicePixelRatio || 1, 2)
+    worldH = Math.round(h * SCREENS)
+    size2d(bg, bctx, 1)
+    size2d(overlay, octx, dpr)
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+    renderer.resize(w, h, Math.min(dpr, coarse ? 1 : 2))
+    fluid.setBounds(w, worldH)
+    basin.layout(w, worldH)
+    if (prevW !== w && strokes.length) syncLines()
+    hit.style.bottom = `${hudH()}px`
     setCam(camY)
-    simulation.setFloor?.(worldH - poolBase)
-    if (hit) hit.style.bottom = preview ? '0px' : `${hudInset()}px`
-    if (!boats.length) resetBoats()
-    else for (const b of boats) b.x = clamp(b.x, 28, w - 28)
   }
 
-  function resetWorld() {
-    strokes.length = 0
-    drawing = null
-    mode = 'idle'
-    pointers.clear()
-    rebuildSegs()
-    simulation.clear()
-    resetPool()
-    resetBoats()
-    setCam(0)
-    emitAcc = 0
-    spawned = 0
-    spawnT0 = performance.now()
-    if (preview) seedDemo()
-  }
-
-  function hudTarget(t) {
-    return !!(t && t.closest && t.closest('.wf-hud, button, .wf-slider, .wf-undo, .wf-reset, .wf-bar'))
-  }
-
-  function pointInHud(clientX, clientY) {
-    if (preview || !hud?.isConnected) return false
-    const r = hud.getBoundingClientRect()
-    return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom
-  }
-
-  function eventInHud(e) {
-    if (hudTarget(e.target)) return true
-    if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY) && pointInHud(e.clientX, e.clientY)) return true
-    try {
-      const x = Number.isFinite(e.clientX) ? e.clientX : 0
-      const y = Number.isFinite(e.clientY) ? e.clientY : 0
-      return hudTarget(document.elementFromPoint(x, y))
-    } catch {
-      return false
+  function paintBg() {
+    bctx.setTransform(1, 0, 0, 1, 0, 0)
+    bctx.fillStyle = '#02050c'
+    bctx.fillRect(0, 0, w, h)
+    const gap = 44
+    bctx.lineWidth = 1
+    bctx.strokeStyle = 'rgba(183,236,255,0.045)'
+    bctx.beginPath()
+    const y0 = -((camY % gap) + gap) % gap
+    for (let y = y0; y < h; y += gap) {
+      bctx.moveTo(0, Math.round(y) + 0.5)
+      bctx.lineTo(w, Math.round(y) + 0.5)
+    }
+    for (let x = (w / 2) % gap; x < w; x += gap) {
+      bctx.moveTo(Math.round(x) + 0.5, 0)
+      bctx.lineTo(Math.round(x) + 0.5, h)
+    }
+    bctx.stroke()
+    const poolTop = basin.bottom - basin.level - 40 - camY
+    if (poolTop < h) {
+      const g = bctx.createLinearGradient(0, poolTop - 160, 0, basin.bottom - camY)
+      g.addColorStop(0, 'rgba(10,40,64,0)')
+      g.addColorStop(1, 'rgba(10,40,64,0.55)')
+      bctx.fillStyle = g
+      bctx.fillRect(0, poolTop - 160, w, basin.bottom - camY - poolTop + 160)
     }
   }
 
-  function pointFrom(e) {
-    const r = wrap.getBoundingClientRect()
-    return {
-      x: e.clientX - r.left,
-      y: e.clientY - r.top + camY,
-      sx: e.clientX,
-      sy: e.clientY,
+  function pathStroke(pts) {
+    octx.beginPath()
+    octx.moveTo(pts[0].x, pts[0].y - camY)
+    for (let i = 1; i < pts.length; i++) octx.lineTo(pts[i].x, pts[i].y - camY)
+  }
+
+  function paintBoat(b) {
+    const y = b.y - camY
+    if (y < -60 || y > h + 60) return
+    const s = b.size
+    octx.save()
+    octx.translate(b.x, y)
+    octx.rotate(b.a)
+    octx.lineJoin = 'round'
+    octx.beginPath()
+    octx.moveTo(-19 * s, -5 * s)
+    octx.lineTo(19 * s, -5 * s)
+    octx.quadraticCurveTo(15 * s, 5 * s, 9 * s, 6 * s)
+    octx.lineTo(-11 * s, 6 * s)
+    octx.quadraticCurveTo(-16 * s, 4 * s, -19 * s, -5 * s)
+    octx.closePath()
+    octx.fillStyle = 'rgba(8,22,34,0.92)'
+    octx.fill()
+    octx.strokeStyle = ICE
+    octx.lineWidth = 1.3
+    octx.stroke()
+    octx.beginPath()
+    octx.moveTo(0, -5 * s)
+    octx.lineTo(1.5 * s, -36 * s)
+    octx.stroke()
+    octx.beginPath()
+    octx.moveTo(2.5 * s, -34 * s)
+    octx.quadraticCurveTo(15 * s, -20 * s, 17 * s, -9 * s)
+    octx.lineTo(2.5 * s, -8 * s)
+    octx.closePath()
+    octx.fillStyle = ['rgba(183,236,255,0.32)', 'rgba(231,248,255,0.42)', 'rgba(127,182,204,0.34)'][b.tint % 3]
+    octx.fill()
+    octx.stroke()
+    octx.beginPath()
+    octx.moveTo(-1.5 * s, -31 * s)
+    octx.quadraticCurveTo(-9 * s, -20 * s, -12 * s, -9 * s)
+    octx.lineTo(-1.5 * s, -8 * s)
+    octx.closePath()
+    octx.fillStyle = 'rgba(183,236,255,0.16)'
+    octx.fill()
+    octx.stroke()
+    octx.restore()
+  }
+
+  function paintOverlay() {
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    octx.clearRect(0, 0, w, h)
+    octx.lineCap = 'round'
+    octx.lineJoin = 'round'
+    const all = strokes.map((s) => s.pts)
+    if (drawing && drawing.length > 1) all.push(smooth(drawing))
+    for (let k = 0; k < all.length; k++) {
+      const pts = all[k]
+      if (pts.length < 2) continue
+      const live2 = drawing && k === all.length - 1
+      pathStroke(pts)
+      octx.strokeStyle = 'rgba(183,236,255,0.10)'
+      octx.lineWidth = 16
+      octx.stroke()
+      octx.strokeStyle = 'rgba(183,236,255,0.22)'
+      octx.lineWidth = 8
+      octx.stroke()
+      octx.strokeStyle = live2 ? 'rgba(231,248,255,0.75)' : '#dff7ff'
+      octx.lineWidth = 3
+      octx.stroke()
+    }
+    const nozzle = 10 - camY
+    if (nozzle > -30) {
+      const cx = w * 0.5
+      const g = octx.createRadialGradient(cx, nozzle, 0, cx, nozzle, 46)
+      g.addColorStop(0, 'rgba(183,236,255,0.28)')
+      g.addColorStop(1, 'rgba(183,236,255,0)')
+      octx.fillStyle = g
+      octx.fillRect(cx - 46, nozzle - 46, 92, 92)
+      octx.strokeStyle = ICE
+      octx.lineWidth = 1.4
+      octx.beginPath()
+      octx.moveTo(cx - 18, nozzle - 12)
+      octx.lineTo(cx - 8, nozzle - 2)
+      octx.lineTo(cx + 8, nozzle - 2)
+      octx.lineTo(cx + 18, nozzle - 12)
+      octx.stroke()
+    }
+    const ys = basin.ys
+    const xs = basin.xs
+    if (ys[0] - camY < h + 30) {
+      octx.beginPath()
+      octx.moveTo(xs[0], ys[0] - camY)
+      for (let i = 1; i < xs.length; i++) {
+        const mx = (xs[i - 1] + xs[i]) / 2
+        const my = (ys[i - 1] + ys[i]) / 2 - camY
+        octx.quadraticCurveTo(xs[i - 1], ys[i - 1] - camY, mx, my)
+      }
+      octx.lineTo(xs[xs.length - 1], ys[ys.length - 1] - camY)
+      octx.strokeStyle = 'rgba(183,236,255,0.16)'
+      octx.lineWidth = 7
+      octx.stroke()
+      octx.strokeStyle = 'rgba(223,247,255,0.8)'
+      octx.lineWidth = 1.4
+      octx.stroke()
+    }
+    for (const b of basin.boats) paintBoat(b)
+    const floor = basin.bottom - camY
+    if (floor < h + 4) {
+      octx.strokeStyle = 'rgba(183,236,255,0.35)'
+      octx.lineWidth = 1
+      octx.beginPath()
+      octx.moveTo(0, floor - 0.5)
+      octx.lineTo(w, floor - 0.5)
+      octx.stroke()
     }
   }
 
-  function centroidSy() {
-    let s = 0
-    for (const p of pointers.values()) s += p.sy
-    return s / pointers.size
-  }
-
-  function endDraw(commit) {
-    if (commit && drawing && drawing.length >= 2) addStroke(drawing)
-    drawing = null
-  }
-
-  function onDown(e) {
-    if (eventInHud(e)) return
-    if (e.pointerType === 'mouse' && e.button !== 0) return
-    if (!live() && !preview) return
-    e.preventDefault?.()
+  function paint() {
+    paintBg()
     try {
-      hit.setPointerCapture?.(e.pointerId)
-    } catch {
-      try {
-        wrap.setPointerCapture?.(e.pointerId)
-      } catch {
-        /* */
+      painted = renderer.render({
+        camY,
+        fluid,
+        mist,
+        time,
+        pool: { xs: basin.xs, ys: basin.ys, foam: basin.foam, bottom: basin.bottom + 4 },
+      })
+    } catch (err) {
+      console.warn('waterfall render', err)
+    }
+    paintOverlay()
+  }
+
+  function loop(now) {
+    raf = requestAnimationFrame(loop)
+    const raw = Math.min(0.1, (now - last) / 1000)
+    last = now
+    if (raw > 0) fps = fps * 0.92 + (1 / raw) * 0.08
+    const running = live() || preview
+    if (running) {
+      acc += raw
+      let n = 0
+      const t0 = performance.now()
+      while (acc >= STEP && n < 2) {
+        tick(STEP)
+        acc -= STEP
+        n++
+      }
+      if (n) simMs = simMs * 0.9 + ((performance.now() - t0) / n) * 0.1
+      if (acc > STEP * 3) acc = 0
+    }
+    if (mode !== 'scroll') {
+      if (camGoal != null) {
+        const d = camGoal - camY
+        setCam(camY + d * Math.min(1, raw * 12))
+        if (Math.abs(d) < 0.5) camGoal = null
+      } else if (Math.abs(camV) > 4) {
+        setCam(camY + camV * raw)
+        camV *= Math.pow(0.04, raw)
+        if (camY <= 0 || camY >= maxCam()) camV = 0
       }
     }
+    landing *= Math.pow(0.3, raw)
+    if (running && !preview) sound.update({ falling: falling(), landing: landing * 6, pressure })
+    const p0 = performance.now()
+    paint()
+    paintMs = paintMs * 0.9 + (performance.now() - p0) * 0.1
+  }
+
+  function local(cx, cy) {
+    const r = wrap.getBoundingClientRect()
+    return { x: cx - r.left, y: cy - r.top }
+  }
+
+  function inHud(cx, cy) {
+    if (preview || !hud.isConnected) return false
+    const r = hud.getBoundingClientRect()
+    if (cy >= r.top && cx >= r.left && cx <= r.right && cy <= r.bottom) return true
+    const el = document.elementFromPoint(cx, cy)
+    return !!(el && el.closest && el.closest('.wf-hud'))
+  }
+
+  function centroidY() {
+    let s = 0
+    for (const p of pointers.values()) s += p.y
+    return s / Math.max(1, pointers.size)
+  }
+
+  function down(id, cx, cy) {
+    if (!live() || preview) return false
     try {
       unlock()
+      sound.start()
     } catch {
-      /* AudioContext must never kill input */
+      /* */
     }
-    pointers.set(e.pointerId, pointFrom(e))
+    const p = local(cx, cy)
+    pointers.set(id, p)
     if (pointers.size === 1) {
       mode = 'draw'
-      drawing = [pointFrom(e)]
-      scrollY = e.clientY
+      camV = 0
+      camGoal = null
+      drawing = [{ x: p.x, y: p.y + camY }]
+      drawStart = performance.now()
     } else {
-      endDraw(true)
+      if (drawing) {
+        const quick = performance.now() - drawStart < 180
+        if (!quick) commitStroke(drawing)
+        drawing = null
+        syncLines()
+      }
       mode = 'scroll'
-      scrollY = centroidSy()
+      scrollRef = centroidY()
+      lastScrollT = performance.now()
+      camV = 0
+    }
+    return true
+  }
+
+  function move(id, cx, cy) {
+    if (!pointers.has(id)) return
+    const p = local(cx, cy)
+    pointers.set(id, p)
+    if (mode === 'scroll') {
+      const c = centroidY()
+      const d = scrollRef - c
+      const now = performance.now()
+      const dtm = Math.max(8, now - lastScrollT)
+      setCam(camY + d)
+      camV = camV * 0.4 + (d / dtm) * 1000 * 0.6
+      scrollRef = c
+      lastScrollT = now
+    } else if (mode === 'draw' && drawing) {
+      const q = { x: clamp(p.x, 0, w), y: p.y + camY }
+      const l = drawing[drawing.length - 1]
+      if (Math.hypot(q.x - l.x, q.y - l.y) >= 2) drawing.push(q)
     }
   }
 
-  function onMove(e) {
-    if (!pointers.has(e.pointerId)) return
-    e.preventDefault?.()
-    pointers.set(e.pointerId, pointFrom(e))
-    if (mode === 'scroll' || pointers.size >= 2) {
-      mode = 'scroll'
+  function up(id) {
+    if (!pointers.has(id)) return
+    pointers.delete(id)
+    if (mode === 'draw' && pointers.size === 0) {
+      if (drawing) commitStroke(drawing)
       drawing = null
-      const cy = centroidSy()
-      setCam(camY + (cy - scrollY))
-      scrollY = cy
+      syncLines()
+      mode = 'idle'
+    } else if (mode === 'scroll') {
+      if (pointers.size === 0) {
+        mode = 'idle'
+        if (performance.now() - lastScrollT > 90) camV = 0
+      } else scrollRef = centroidY()
+    }
+  }
+
+  const tid = (t) => 1000 + (t.identifier ?? 0)
+  function onTouchStart(e) {
+    const list = [...e.changedTouches].filter((t) => !inHud(t.clientX, t.clientY))
+    if (!list.length) return
+    e.preventDefault()
+    for (const t of list) down(tid(t), t.clientX, t.clientY)
+  }
+  function onTouchMove(e) {
+    const list = [...e.changedTouches].filter((t) => pointers.has(tid(t)))
+    if (!list.length) return
+    e.preventDefault()
+    for (const t of list) move(tid(t), t.clientX, t.clientY)
+  }
+  function onTouchEnd(e) {
+    const list = [...e.changedTouches].filter((t) => pointers.has(tid(t)))
+    if (!list.length) return
+    e.preventDefault()
+    for (const t of list) up(tid(t))
+  }
+  function onPDown(e) {
+    if (e.pointerType === 'touch' || e.button !== 0) return
+    if (inHud(e.clientX, e.clientY)) return
+    if (down(e.pointerId, e.clientX, e.clientY)) e.preventDefault()
+  }
+  function onPMove(e) {
+    if (e.pointerType === 'touch') return
+    move(e.pointerId, e.clientX, e.clientY)
+  }
+  function onPUp(e) {
+    if (e.pointerType === 'touch') return
+    up(e.pointerId)
+  }
+  function onWheel(e) {
+    if (!live() || preview || inHud(e.clientX, e.clientY)) return
+    e.preventDefault()
+    camGoal = null
+    camV = 0
+    setCam(camY + e.deltaY)
+  }
+  function onKey(e) {
+    if (!live() || preview || document.body.classList.contains('is-prompt')) return
+    if (document.activeElement === gauge && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      const i = RATES.indexOf(pressure) + (e.key === 'ArrowRight' ? 1 : -1)
+      setPressure(RATES[clamp(i, 0, 2)])
       return
     }
-    if (mode === 'draw' && drawing) {
-      const cur = pointers.get(e.pointerId)
-      const lastP = drawing[drawing.length - 1]
-      if (Math.hypot(cur.x - lastP.x, cur.y - lastP.y) >= 1.5) drawing.push({ x: cur.x, y: cur.y })
-    }
-  }
-
-  function onUp(e) {
-    if (!pointers.has(e.pointerId)) return
-    pointers.delete(e.pointerId)
-    if (mode === 'draw' && pointers.size === 0) endDraw(true)
-    if (pointers.size === 0) {
-      mode = 'idle'
-      drawing = null
-    } else if (pointers.size === 1 && mode === 'scroll') {
-      scrollY = centroidSy()
-    }
-  }
-
-  function touchId(t) {
-    return (t.identifier ?? 0) + 1000
-  }
-
-  function touchInHud(t) {
-    if (pointInHud(t.clientX, t.clientY)) return true
-    try {
-      return hudTarget(document.elementFromPoint(t.clientX, t.clientY))
-    } catch {
-      return false
-    }
-  }
-
-  function preventPageScroll(e) {
-    if (hudTarget(e.target)) return
-    const touches = e.changedTouches || []
-    if (touches.length && [...touches].every(touchInHud)) return
+    const stepPx = Math.round(h * 0.22)
+    let goal = null
+    if (e.key === 'ArrowDown') goal = (camGoal ?? camY) + stepPx
+    else if (e.key === 'ArrowUp') goal = (camGoal ?? camY) - stepPx
+    else if (e.key === 'PageDown' || e.key === ' ') goal = (camGoal ?? camY) + h * 0.8
+    else if (e.key === 'PageUp') goal = (camGoal ?? camY) - h * 0.8
+    else if (e.key === 'End') goal = maxCam()
+    else if (e.key === 'Home') goal = 0
+    if (goal == null) return
     e.preventDefault()
+    camV = 0
+    camGoal = clamp(goal, 0, maxCam())
   }
 
-  function onTouchStart(e) {
-    const rest = [...e.changedTouches].filter((t) => !touchInHud(t))
-    if (!rest.length) return
-    preventPageScroll(e)
-    for (const t of rest) {
-      onDown({
-        pointerId: touchId(t),
-        pointerType: 'touch',
-        button: 0,
-        clientX: t.clientX,
-        clientY: t.clientY,
-        target: e.target,
-        preventDefault: () => e.preventDefault(),
-      })
-    }
-  }
+  const cap = { passive: false, capture: true }
+  wrap.addEventListener('touchstart', onTouchStart, cap)
+  wrap.addEventListener('touchmove', onTouchMove, cap)
+  wrap.addEventListener('touchend', onTouchEnd, cap)
+  wrap.addEventListener('touchcancel', onTouchEnd, cap)
+  wrap.addEventListener('pointerdown', onPDown)
+  window.addEventListener('pointermove', onPMove)
+  window.addEventListener('pointerup', onPUp)
+  window.addEventListener('pointercancel', onPUp)
+  wrap.addEventListener('wheel', onWheel, { passive: false })
+  window.addEventListener('keydown', onKey)
+  const noGesture = (e) => e.preventDefault()
+  wrap.addEventListener('gesturestart', noGesture)
+  wrap.addEventListener('contextmenu', noGesture)
 
-  function onTouchMove(e) {
-    const rest = [...e.changedTouches].filter((t) => !touchInHud(t) || pointers.has(touchId(t)))
-    if (!rest.length) return
-    preventPageScroll(e)
-    for (const t of rest) {
-      onMove({
-        pointerId: touchId(t),
-        pointerType: 'touch',
-        clientX: t.clientX,
-        clientY: t.clientY,
-        preventDefault: () => e.preventDefault(),
-      })
-    }
-  }
-
-  function onTouchEnd(e) {
-    const rest = [...e.changedTouches].filter((t) => pointers.has(touchId(t)) || !touchInHud(t))
-    if (!rest.length) return
-    preventPageScroll(e)
-    for (const t of rest) onUp({ pointerId: touchId(t) })
-  }
-
-  function onPointerFromMouse(handler) {
-    return (e) => {
-      if (e.pointerType === 'touch') return
-      handler(e)
-    }
-  }
-
-  const captureTouch = { passive: false, capture: true }
-  wrap.addEventListener('pointerdown', onPointerFromMouse(onDown))
-  wrap.addEventListener('pointermove', onPointerFromMouse(onMove))
-  wrap.addEventListener('pointerup', onPointerFromMouse(onUp))
-  wrap.addEventListener('pointercancel', onPointerFromMouse(onUp))
-  wrap.addEventListener('lostpointercapture', onPointerFromMouse(onUp))
-  wrap.addEventListener('touchstart', onTouchStart, captureTouch)
-  wrap.addEventListener('touchmove', onTouchMove, captureTouch)
-  wrap.addEventListener('touchend', onTouchEnd, captureTouch)
-  wrap.addEventListener('touchcancel', onTouchEnd, captureTouch)
-  const blockGesture = (e) => e.preventDefault()
-  wrap.addEventListener('gesturestart', blockGesture)
-  wrap.addEventListener('gesturechange', blockGesture)
-  wrap.addEventListener('gestureend', blockGesture)
-  wrap.addEventListener('contextmenu', (e) => e.preventDefault())
-
-  const slider = hud.querySelector('.wf-slider')
-  const thumb = hud.querySelector('.wf-thumb')
   let sliding = false
-
-  function rateIndex(name) {
-    const i = RATES.indexOf(name)
-    return i < 0 ? 1 : i
-  }
-
-  function setPressure(next) {
-    if (!PRESS[next]) return
-    pressure = next
-    spawned = 0
-    spawnT0 = performance.now()
-    const i = rateIndex(pressure)
-    if (slider) {
-      slider.setAttribute('aria-valuenow', String(i))
-      slider.setAttribute('aria-valuetext', RATE_LABEL[pressure])
-    }
-    if (thumb) thumb.style.left = `${(i / 2) * 100}%`
-    tickAmbient()
-  }
-
-  function snapPressureFromX(clientX) {
-    const track = hud.querySelector('.wf-slider-track')
-    if (!track) return
-    const r = track.getBoundingClientRect()
-    const t = r.width <= 0 ? 0.5 : (clientX - r.left) / r.width
-    setPressure(RATES[Math.round(clamp(t, 0, 1) * 2)])
-  }
-
-  hud.addEventListener('pointerdown', (e) => {
-    if (!hudTarget(e.target)) return
+  gauge.addEventListener('pointerdown', (e) => {
     e.stopPropagation()
-    if (e.target.closest('.wf-slider')) {
+    if (e.pointerType === 'touch') return
+    sliding = true
+    try {
+      gauge.setPointerCapture(e.pointerId)
+      unlock()
+    } catch {
+      /* */
+    }
+    pressureFromX(e.clientX)
+  })
+  gauge.addEventListener('pointermove', (e) => {
+    if (sliding && e.pointerType !== 'touch') pressureFromX(e.clientX)
+  })
+  gauge.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') return
+    if (sliding) pressureFromX(e.clientX)
+    sliding = false
+  })
+  gauge.addEventListener('pointercancel', () => {
+    sliding = false
+  })
+  const gaugeTouch = (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+    const t = e.changedTouches[0]
+    if (!t) return
+    if (e.type === 'touchstart') {
       sliding = true
-      try {
-        slider.setPointerCapture?.(e.pointerId)
-      } catch {
-        /* */
-      }
       try {
         unlock()
       } catch {
         /* */
       }
-      snapPressureFromX(e.clientX)
     }
-  })
-  hud.addEventListener('pointermove', (e) => {
-    if (!sliding) return
-    e.stopPropagation()
-    snapPressureFromX(e.clientX)
-  })
-  const endSlide = (e) => {
-    if (!sliding) return
-    e.stopPropagation()
-    sliding = false
-  }
-  hud.addEventListener('pointerup', endSlide)
-  hud.addEventListener('pointercancel', endSlide)
-  const onHudTouch = (e) => {
-    const onSlider = !!(e.target.closest?.('.wf-slider') || sliding)
-    if (!onSlider) return
-    e.stopPropagation()
-    e.preventDefault()
-    const t = e.changedTouches[0] || e.touches[0]
-    if (t) {
-      if (e.type === 'touchstart') {
-        sliding = true
-        try {
-          unlock()
-        } catch {
-          /* */
-        }
-      }
-      if (sliding) snapPressureFromX(t.clientX)
-    }
+    if (sliding) pressureFromX(t.clientX)
     if (e.type === 'touchend' || e.type === 'touchcancel') sliding = false
   }
-  hud.addEventListener('touchstart', onHudTouch, { passive: false })
-  hud.addEventListener('touchmove', onHudTouch, { passive: false })
-  hud.addEventListener('touchend', onHudTouch, { passive: false })
-  hud.addEventListener('touchcancel', onHudTouch, { passive: false })
+  for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) gauge.addEventListener(type, gaugeTouch, { passive: false })
 
-  function undoStroke() {
-    strokes.pop()
-    rebuildSegs()
-  }
-
-  function bindHudButton(el, action) {
-    if (!el) return
-    let last = 0
+  function bindButton(el, action) {
+    let lastFire = 0
     const fire = (e) => {
       e.preventDefault?.()
       e.stopPropagation?.()
       const now = performance.now()
-      if (now - last < 350) return
-      last = now
+      if (now - lastFire < 300) return
+      lastFire = now
       try {
         unlock()
       } catch {
@@ -1212,8 +800,7 @@ function run({
       action()
     }
     el.addEventListener('pointerup', (e) => {
-      if (e.pointerType === 'touch') return
-      if (e.button != null && e.button !== 0) return
+      if (e.pointerType === 'touch' || e.button !== 0) return
       fire(e)
     })
     el.addEventListener('touchend', fire, { passive: false })
@@ -1221,328 +808,106 @@ function run({
     el.addEventListener('pointerdown', (e) => e.stopPropagation())
     el.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true })
   }
-
-  bindHudButton(hud.querySelector('.wf-undo'), undoStroke)
-  bindHudButton(hud.querySelector('.wf-reset'), resetWorld)
-
-  function onKey(e) {
-    if (!live()) return
-    if (document.activeElement === slider) {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        setPressure(RATES[Math.min(2, rateIndex(pressure) + 1)])
-        return
-      }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-        e.preventDefault()
-        setPressure(RATES[Math.max(0, rateIndex(pressure) - 1)])
-        return
-      }
-      if (e.key === 'Home') {
-        e.preventDefault()
-        setPressure('slow')
-        return
-      }
-      if (e.key === 'End') {
-        e.preventDefault()
-        setPressure('fast')
-        return
-      }
-    }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setCam(camY + 36)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      setCam(camY - 36)
-    }
-  }
-  window.addEventListener('keydown', onKey)
-  setPressure(pressure)
-  const stopWatch = watchFrame(frame, layout)
-
-  function emitMeasured() {
-    const dt = (performance.now() - spawnT0) / 1000
-    return dt > 0.25 ? spawned / dt : PRESS[pressure].rate
-  }
-
-  function stats() {
-    let left = 0
-    let right = 0
-    let bowl = 0
-    const cx = w * 0.5
-    const xs = simulation.x
-    const ys = simulation.y
-    const n = simulation.count
-    for (let i = 0; i < n; i++) {
-      if (xs[i] < cx - 40) left += 1
-      if (xs[i] > cx + 40) right += 1
-      if (ys[i] > 240 && ys[i] < 430 && Math.abs(xs[i] - cx) < 90) bowl += 1
-    }
-    return {
-      pressure,
-      camY,
-      maxCam: maxCam(),
-      hudH: hudInset(),
-      basinScreenY: worldH - camY,
-      worldH,
-      viewH: h,
-      viewW: w,
-      particles: n,
-      strokes: strokes.length,
-      boats: boats.map((b) => ({
-        x: b.x,
-        y: b._y,
-        a: b.a,
-        vx: b.vx,
-        bob: b.bob,
-        onScreen: (b._y || 0) - camY > -40 && (b._y || 0) - camY < h + 40,
-      })),
-      pool: Array.from(pool),
-      poolLevel: poolBase,
-      vol,
-      fps: fpsEma,
-      rms: readRms(),
-      rmsPeak,
-      splitLeft: left,
-      splitRight: right,
-      bowl,
-      crossings: simulation.crossings || 0,
-      emitRate: PRESS[pressure].rate,
-      prevEmitRate: PREV_PRESS[pressure],
-      emitMeasured: emitMeasured(),
-      trigPerSec: trigPerSec(),
-      drawing: !!(drawing && drawing.length),
-      ctxState: getContext()?.state || null,
-      solver: solverPath,
-      backend: renderer.backend,
-    }
-  }
-
-  function loop(now) {
-    raf = requestAnimationFrame(loop)
-    const raw = Math.min(0.05, (now - last) / 1000)
-    last = now
-    fpsEma = fpsEma * 0.9 + (raw > 0 ? 1 / raw : 60) * 0.1
-    if (live() || preview) {
-      acc += raw
-      let steps = 0
-      while (acc >= DT && steps < 2) {
-        try {
-          emit(DT)
-          simulation.step(DT)
-          drainPool()
-          stepPool(DT)
-          stepBoats(DT)
-        } catch (err) {
-          console.error('waterfall step', err)
-        }
-        acc -= DT
-        steps += 1
-      }
-      if (acc > DT * 4) acc = DT
-      if (simulation.pullParticles && now - gpuPull > 80) {
-        gpuPull = now
-        simulation.pullParticles().catch(() => {})
-      }
-      if (simulation.hitEnergy > 260) sfxSplash(simulation.hitEnergy)
-      tickAmbient()
-      readRms()
-      if (now - lastQuality > 4500) {
-        lastQuality = now
-        if (fpsEma < 22 && renderScale > 0.76) {
-          renderScale = 0.75
-          layout()
-        } else if (fpsEma > 40 && renderScale < 1) {
-          renderScale = 1
-          layout()
-        }
-      }
-    }
-    if (!live() && !preview) {
-      paintBg()
-      paintOverlay()
-      return
-    }
-    draw()
-  }
-
-  async function tryWebGPU() {
-    if (preview || wantCanvasOnly()) return false
-    if (!globalThis.isSecureContext || !navigator.gpu) return false
-    const next = freshFluidCanvas()
-    wrap.insertBefore(next, overlay)
-    try {
-      const gpu = await withTimeout(
-        createWebGPUFluid(next, {
-          width: w,
-          height: worldH,
-          maxParticles,
-          boundaryPadding: diameter * 0.45,
-          pointDiameter: diameter,
-          smoothingRadius: 32,
-        }),
-        1600,
-        'WebGPU',
-      )
-      if (!gpu) {
-        next.remove()
-        return false
-      }
-      gpu.setParticleDiameter?.(diameter)
-      gpu.setView?.(w, h, dpr, camY)
-      gpu.setFloor?.(worldH - poolBase)
-      swapFluidCanvas(next)
-      simulation = gpu
-      renderer = gpu
-      solverPath = 'webgpu'
-      rebuildSegs()
-      layout()
-      return true
-    } catch (err) {
-      console.warn('WebGPU unavailable.', err)
-      try {
-        next.remove()
-      } catch {
-        /* */
-      }
-      return false
-    }
-  }
-
-  function tryWebGL2() {
-    if (preview || wantCanvasOnly()) return false
-    if (renderer?.backend === 'WebGL2') return true
-    const next = freshFluidCanvas()
-    try {
-      const candidate = createRenderer(next, maxParticles, { force2d: false })
-      if (!candidate || candidate.backend !== 'WebGL2') {
-        return false
-      }
-      swapFluidCanvas(next)
-      renderer = candidate
-      renderer.setParticleDiameter(diameter)
-      solverPath = 'cpu+webgl2'
-      layout()
-      return true
-    } catch (err) {
-      console.warn('WebGL2 unavailable.', err)
-      return false
-    }
-  }
-
-  async function tryUpgrade() {
-    if (preview || wantCanvasOnly()) return
-    try {
-      if (await tryWebGPU()) return
-      tryWebGL2()
-    } catch (err) {
-      console.warn('waterfall renderer upgrade failed', err)
-      fallbackToCanvas(err)
-    }
-  }
+  bindButton(hud.querySelector('.wfe-undo'), undo)
+  bindButton(hud.querySelector('.wfe-reset'), reset)
 
   function onPlay() {
     layout()
-    setCam(camY)
-    if (!raf) {
-      last = performance.now()
-      raf = requestAnimationFrame(loop)
+    try {
+      unlock()
+    } catch {
+      /* */
     }
-    setTimeout(() => {
-      try {
-        unlock()
-        ensureFlow()
-      } catch (err) {
-        console.warn('waterfall audio', err)
-      }
-    }, 120)
+    sound.start()
   }
 
+  const stopWatch = watchFrame(frame, layout)
   layout()
-  resetPool()
-  resetBoats()
-  tryUpgrade()
+  setPressure(pressure)
+  basin.reset()
   if (preview) {
     seedDemo()
-    for (let k = 0; k < 96; k++) {
-      emit(DT)
-      simulation.step(DT)
-      drainPool()
-      stepPool(DT)
-      stepBoats(DT)
-    }
-    raf = requestAnimationFrame(loop)
-  } else {
-    paintBg()
-    paintOverlay()
-    window.addEventListener('playground-start', onPlay)
+    for (let k = 0; k < 260; k++) tick(STEP)
   }
+  paint()
+  raf = requestAnimationFrame(loop)
+  if (!preview) window.addEventListener('playground-start', onPlay)
 
-  function hitLayers(x, y) {
-    const stack = []
-    const seen = new Set()
-    let el = document.elementFromPoint(x, y)
-    while (el && !seen.has(el)) {
-      seen.add(el)
-      stack.push({
-        tag: el.tagName,
-        id: el.id || '',
-        className: String(el.className || '').slice(0, 120),
-        pe: getComputedStyle(el).pointerEvents,
-        z: getComputedStyle(el).zIndex,
-      })
-      el = el.parentElement
+  function countIn(x0, y0, x1, y1) {
+    let n = 0
+    for (let i = 0; i < fluid.count; i++) {
+      const x = fluid.x[i]
+      const y = fluid.y[i]
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) n++
     }
-    return stack
+    return n
   }
 
   window.__waterfall = {
-    stats,
-    layers: hitLayers,
-    rms: readRms,
+    stats: () => {
+      const hr = hud.isConnected ? hud.getBoundingClientRect() : { top: h }
+      const wr = wrap.getBoundingClientRect()
+      return {
+        version: 'edit',
+        backend: renderer.backend,
+        pressure,
+        emitRate: PRESSURE[pressure].rate,
+        camY,
+        maxCam: maxCam(),
+        worldH,
+        viewW: w,
+        viewH: h,
+        hudH: hudH(),
+        hudTop: hr.top - wr.top,
+        basinScreenY: basin.bottom - camY,
+        poolSurfaceScreenY: basin.surfaceY(w / 2) - camY,
+        particles: fluid.count,
+        painted,
+        mist: mist.length,
+        strokes: strokes.length,
+        drawn,
+        undos,
+        resets,
+        tunnels: fluid.tunnels,
+        poolLevel: basin.level,
+        merges: basin.merges,
+        boats: basin.boats.map((b) => ({ x: b.x, y: b.y, a: b.a, vx: b.vx, lift: b.lift, hits: b.hits, screenY: b.y - camY })),
+        fps,
+        simMs,
+        paintMs,
+        rms: sound.rms(),
+        rmsPeak: sound.peak,
+        audio: sound.state(),
+        mode,
+      }
+    },
+    countIn,
+    strokes: () => strokes.map((s) => s.pts.map((p) => ({ x: p.x, y: p.y }))),
     setPressure,
-    reset: resetWorld,
-    undo: () => {
-      strokes.pop()
-      rebuildSegs()
-    },
-    scrollTo: setCam,
-    drawPolyline: (points) => addStroke(points),
-    spawnAt: (x, y, n = 8) => {
-      for (let i = 0; i < n; i++) {
-        simulation.addParticle(x + (Math.random() - 0.5) * 10, y, (Math.random() - 0.5) * 20, 40)
+    reset,
+    undo,
+    scrollTo: (y) => setCam(y),
+    layers: (x, y) => {
+      const out = []
+      let el = document.elementFromPoint(x, y)
+      while (el) {
+        out.push({ tag: el.tagName, className: String(el.className || '').slice(0, 80) })
+        el = el.parentElement
       }
-    },
-    pourOnBoats: (n = 40) => {
-      for (let i = 0; i < n; i++) {
-        const b = boats[i % boats.length]
-        simulation.addParticle(
-          b.x + (Math.random() - 0.5) * 18,
-          (b._y || poolY(b.x)) - 28,
-          (Math.random() - 0.5) * 24,
-          180,
-        )
-      }
-    },
-    addVolume: (n) => {
-      for (let k = 0; k < n; k++) mergeAt(w * 0.5, 40)
+      return out
     },
   }
 
   return () => {
     cancelAnimationFrame(raf)
     stopWatch()
+    window.removeEventListener('pointermove', onPMove)
+    window.removeEventListener('pointerup', onPUp)
+    window.removeEventListener('pointercancel', onPUp)
     window.removeEventListener('keydown', onKey)
     window.removeEventListener('playground-start', onPlay)
-    wrap.removeEventListener('gesturestart', blockGesture)
-    wrap.removeEventListener('gesturechange', blockGesture)
-    wrap.removeEventListener('gestureend', blockGesture)
-    try {
-      flowSrc?.stop?.()
-    } catch {
-      /* */
-    }
-    if (window.__waterfall) delete window.__waterfall
+    sound.stop()
+    renderer.dispose?.()
+    if (window.__waterfall?.stats?.().version === 'edit') delete window.__waterfall
   }
 }
