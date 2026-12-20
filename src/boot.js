@@ -82,7 +82,7 @@ function ideaChrome(spec) {
         ${edit ? `<div class="prompt-toggles">${playSwitchMarkup('prompt-switch')}</div>` : ''}
         <pre class="prompt-text" data-prompt></pre>
         <div class="prompt-meta" data-prompt-meta></div>
-        ${Array.isArray(spec.credits) && spec.credits.length ? `<div class="prompt-credit" data-prompt-credit>${creditMarkup(spec.credits)}</div>` : ''}
+        ${spec.credits?.length || spec.edit?.credits?.length ? `<div class="prompt-credit" data-prompt-credit>${creditMarkup(spec.credits || [])}</div>` : ''}
       </div>
       <footer class="prompt-footer">
         ${soundSwitchMarkup()}
@@ -229,6 +229,12 @@ export function boot(slug, mounts) {
       meta.innerHTML = `<p>Idea ${escapeHtml(spec.idea)}</p>
           <p>Author ${escapeHtml(spec.author || 'Radley')}</p>
           <p>Date <time datetime="${escapeHtml(spec.date)}">${escapeHtml(spec.date)}</time></p>${modelLine(spec.model)}`
+    }
+    const credit = root.querySelector('[data-prompt-credit]')
+    if (credit) {
+      const list = (useEdit && spec.edit.credits) || spec.credits || []
+      credit.innerHTML = creditMarkup(list)
+      credit.hidden = !list.length
     }
   }
 
