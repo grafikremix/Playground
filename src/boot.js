@@ -215,6 +215,8 @@ export function boot(slug, mounts) {
     pre.textContent = useEdit ? spec.edit.text : (spec.prompt ?? '')
   }
 
+  const modelLine = (m) => (m ? `\n          <p>Model ${escapeHtml(m)}</p>` : '')
+
   const paintMeta = (root) => {
     const meta = root.querySelector('[data-prompt-meta]')
     if (!meta) return
@@ -222,11 +224,11 @@ export function boot(slug, mounts) {
     if (useEdit) {
       meta.innerHTML = `<p>Idea ${escapeHtml(spec.idea)}</p>
           <p>Edited by ${escapeHtml(spec.edit.author || 'Radley')}</p>
-          <p>Edited on <time datetime="${escapeHtml(spec.edit.date)}">${escapeHtml(spec.edit.date)}</time></p>`
+          <p>Edited on <time datetime="${escapeHtml(spec.edit.date)}">${escapeHtml(spec.edit.date)}</time></p>${modelLine(spec.edit.model)}`
     } else {
       meta.innerHTML = `<p>Idea ${escapeHtml(spec.idea)}</p>
           <p>Author ${escapeHtml(spec.author || 'Radley')}</p>
-          <p>Date <time datetime="${escapeHtml(spec.date)}">${escapeHtml(spec.date)}</time></p>`
+          <p>Date <time datetime="${escapeHtml(spec.date)}">${escapeHtml(spec.date)}</time></p>${modelLine(spec.model)}`
     }
   }
 
