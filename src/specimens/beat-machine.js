@@ -562,7 +562,7 @@ export function mount(stage, { still = false, peek = false } = {}) {
       lane.instrument = id
       audio.preview(id)
       renderLanes()
-      paintList()
+      closeModal()
     }
   })
 

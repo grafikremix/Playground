@@ -6,10 +6,10 @@ const OL = (cat, file) => `experiments/sound-browser/open-lofi/${cat}/${file}`
 export const CATEGORIES = [
   { id: 'drums', label: 'Drums' },
   { id: 'bass', label: 'Bass' },
-  { id: 'keys', label: 'Piano & Keys' },
+  { id: 'keys', label: 'Keys' },
   { id: 'guitar', label: 'Guitar' },
-  { id: 'synth', label: 'Synth & Leads' },
-  { id: 'fx', label: 'FX & Textures' },
+  { id: 'synth', label: 'Synth' },
+  { id: 'fx', label: 'FX' },
 ]
 
 /** @typedef {{ id: string, cat: string, name: string, cue: string, engine: 'tone'|'zzfx'|'plink'|'file', patch?: string, zz?: number[], sound?: Function, src?: string, gain?: number }} Inst */
