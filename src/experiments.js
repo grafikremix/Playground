@@ -268,6 +268,46 @@ export const experiments = [
       },
     ],
   },
+  {
+    slug: 'beat-machine',
+    title: 'beat machine',
+    blurb: 'Stack a loop. Ride the playhead.',
+    prompt:
+      'New idea. This will utilize the sound libraries in idea 10. The idea is to make a beat machine where the user creates a beat loop using a series of instruments and times the instruments within a series of musical bars. A bar acts as a container where an instrument can play a sound and has four containers within the bar. The user can select the following global controls to create a beat: how many bars (1, 2, 4, 8), BPM (Chill: 70, Boom Bap: 95, House: 120). The user can also play or pause the loop. The user can also toggle if the loop plays once or keeps looping. The user will be able to stack different instruments together to create the loop but each instrument will follow the global controls of how many bars does each instrument get and how fast will the loop be playing, dictated by the BPM selected. The interface will look like a series of horizontal lanes with one lane having an instrument selected, the bars and its containers. How the user interacts with the elements in one lane. The user can tap on the instrument option to open a series of instruments to choose from within a modal. Instruments will be organized based on instrument with several sub options (eg: drums, guitar, piano etc…). The bars will be divided by containers that the user can toggle off or on. When the user hits play a line (or play line) travels from the beginning of the loop to the end of the loop. When the line traverses over a container turned on, it plays that instrument once. The user can create more lanes with new instruments to start building the loop. Similar to idea 10 the user can navigate around by pinching expanding to zoom in and out but can also pan around to see different parts of the loop. Ensure there is a wide collection of instruments to choose from. Have a maybe 1 example for each BPM option that prefills with a pre canned loop. The user can edit the pre can or start from scratch. Lastly, when the loop is playing, have some psychedelic background with various colors meld in and out of each other but also vibrating to the beat.',
+    author: 'Radley',
+    date: '2026-12-23',
+    model: 'Composer',
+    hint: '',
+    full: true,
+    stillWait: 900,
+    crop: { x: 0.42, y: 0.38, z: 1.15 },
+    credits: [
+      {
+        label: 'Sound',
+        name: 'Tone.js',
+        author: 'Yotam Mann',
+        href: 'https://github.com/Tonejs/Tone.js',
+      },
+      {
+        label: 'Sound',
+        name: 'ZzFXM',
+        author: 'Keith Clark',
+        href: 'https://github.com/keithclark/ZzFXM',
+      },
+      {
+        label: 'Sound',
+        name: 'Open Lo-Fi',
+        author: 'Btahir',
+        href: 'https://github.com/btahir/open-lofi',
+      },
+      {
+        label: 'Sound',
+        name: 'plinkfx',
+        author: 'Maximilian Feix',
+        href: 'https://github.com/maximilianfeix/plinkfx',
+      },
+    ],
+  },
 ]
 
 export const specimens = experiments.map((e, i) => ({
