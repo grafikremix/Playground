@@ -133,8 +133,8 @@ async function runEngine(kind) {
     const m = r.open
     check(m.modal && m.hud, `${kind} modal+hud present`, m)
     check(m.modal.top > m.hud.bottom + 4, `${kind} modal below HUD`, { modalTop: m.modal.top, hudBottom: m.hud.bottom, gapTop: m.gapTop })
-    check(m.gapBottom > 12, `${kind} modal above viewport bottom`, { gapBottom: m.gapBottom, modalBottom: m.modal.bottom, vh: m.viewport.h })
-    check(Math.abs(m.gapTop - m.gapBottom) < 80, `${kind} balanced vertical centering`, { gapTop: m.gapTop, gapBottom: m.gapBottom })
+    check(m.gapBottom > 48, `${kind} modal above viewport bottom`, { gapBottom: m.gapBottom, modalBottom: m.modal.bottom, vh: m.viewport.h })
+    check(Math.abs(m.gapTop - m.gapBottom) < 36, `${kind} balanced vertical centering`, { gapTop: m.gapTop, gapBottom: m.gapBottom })
     check(m.list.top >= m.tabBar.bottom - 0.5, `${kind} list below tab bar`, { listTop: m.list.top, tabBottom: m.tabBar.bottom })
 
     const labels = m.tabs.map((t) => t.label)

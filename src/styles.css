@@ -2333,14 +2333,19 @@ body.is-full .iso-wrap canvas {
 
 .bm-modal {
   position: absolute;
-  inset: 0;
+  /* Start just under the top idea HUD so flex centering balances
+     the remaining viewport (HUD bottom ↔ screen bottom). */
+  top: max(52px, calc(env(safe-area-inset-top) + 48px));
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 40;
   display: flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
   padding:
-    max(72px, calc(env(safe-area-inset-top) + 64px))
+    16px
     12px
     max(20px, calc(env(safe-area-inset-bottom) + 16px));
   background: rgba(2, 5, 12, 0.55);
@@ -2353,8 +2358,8 @@ body.is-full .iso-wrap canvas {
 
 .bm-modal-card {
   width: min(440px, 100%);
-  max-height: min(72dvh, calc(100% - 8px));
-  height: min(560px, 72dvh);
+  max-height: min(68dvh, 100%);
+  height: min(500px, 100%);
   display: flex;
   flex-direction: column;
   border: 1px solid rgba(183, 236, 255, 0.22);
@@ -2395,8 +2400,8 @@ body.is-full .iso-wrap canvas {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 12px 10px 14px;
+  gap: 5px;
+  padding: 12px 8px 14px;
   border-bottom: 1px solid rgba(183, 236, 255, 0.14);
   overflow: visible;
 }
@@ -2408,16 +2413,17 @@ body.is-full .iso-wrap canvas {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
+  height: 34px;
+  min-height: 34px;
   border: 1px solid rgba(183, 236, 255, 0.22);
   border-radius: 2px;
   background: transparent;
   color: var(--p-soft);
   font-family: var(--mono);
   font-size: 11px;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  padding: 8px 10px;
+  letter-spacing: 0.03em;
+  line-height: 34px;
+  padding: 0 9px;
   cursor: pointer;
   white-space: nowrap;
 }
