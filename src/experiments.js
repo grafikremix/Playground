@@ -290,6 +290,24 @@ export const experiments = [
       },
       {
         label: 'Sound',
+        name: 'smplr',
+        author: 'danigb',
+        href: 'https://github.com/danigb/smplr',
+      },
+      {
+        label: 'Samples',
+        name: 'smpldsnds',
+        author: 'danigb',
+        href: 'https://github.com/smpldsnds',
+      },
+      {
+        label: 'Sound',
+        name: 'soundcn',
+        author: 'kapishdima',
+        href: 'https://github.com/kapishdima/soundcn',
+      },
+      {
+        label: 'Sound',
         name: 'ZzFXM',
         author: 'Keith Clark',
         href: 'https://github.com/keithclark/ZzFXM',

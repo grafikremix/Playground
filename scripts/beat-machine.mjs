@@ -343,7 +343,16 @@ async function runEngine(kind) {
     check(r.promptText === BM.prompt, `${kind} verbatim prompt`, r.promptText?.slice(0, 80))
     check(/Idea 13/.test(r.promptMeta) && /Author\s+Radley/.test(r.promptMeta) && /Date\s+2026-12-23/.test(r.promptMeta), `${kind} meta`, r.promptMeta)
     check(/Model\s+Composer/.test(r.promptMeta), `${kind} model`, r.promptMeta)
-    check(/Tone\.js/i.test(r.promptCredit) && /ZzFXM/i.test(r.promptCredit) && /Open Lo-Fi|Open lo-fi/i.test(r.promptCredit) && /plinkfx/i.test(r.promptCredit), `${kind} credits`, r.promptCredit)
+    check(
+      /Tone\.js/i.test(r.promptCredit) &&
+        /smplr/i.test(r.promptCredit) &&
+        /soundcn/i.test(r.promptCredit) &&
+        /ZzFXM/i.test(r.promptCredit) &&
+        /Open Lo-Fi|Open lo-fi/i.test(r.promptCredit) &&
+        /plinkfx/i.test(r.promptCredit),
+      `${kind} credits`,
+      r.promptCredit,
+    )
     check(r.hasEditToggle === 0, `${kind} no edit toggle`, r.hasEditToggle)
     check(/Idea 13/.test(r.firstIdea || ''), `${kind} homepage first Idea 13`, r.firstIdea)
     check((r.firstTitle || '').toLowerCase() === 'beat machine', `${kind} homepage title`, r.firstTitle)

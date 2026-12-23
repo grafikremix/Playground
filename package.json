@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "plinkfx": "^0.3.0",
+    "smplr": "^1.3.0",
     "three": "^0.187.0",
     "tone": "^15.1.22"
   }

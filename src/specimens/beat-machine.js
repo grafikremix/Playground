@@ -657,6 +657,9 @@ export function mount(stage, { still = false, peek = false } = {}) {
     },
     openModal: (laneIndex = 0) => openModal(project.lanes[laneIndex]?.id),
     closeModal: () => closeModal(),
+    preview: (id) => audio.preview(id),
+    rms: () => audio.rms(),
+    energy: () => audio.energy(),
     panBy: (dx, dy) => {
       camX += dx
       camY += dy
