@@ -67,7 +67,7 @@ URL parameters: `?v=original|edit`, `?peek=1` (muted tile preview), `?still=1` (
 2. Add `src/specimens/<slug>.js`, `src/pages/<slug>.js` and `specimens/<slug>.html`.
 3. Wait for `isLive()`, use the shared audio and canvas helpers, and gate scores with `showScoreHud()`. Tiles and Peek never show scores or counters.
 4. Run `npm run stills -- <slug>`.
-5. Check mobile and desktop, build, show Radley, then push to `main` and verify live.
+5. Check mobile and desktop, build, push to `main` and verify live.
 
 ## Add the one edit
 
@@ -105,7 +105,7 @@ Dark Tron, 80s electric, oscilloscope and CRT, in ice blue. It applies to every 
 ## Deploy
 
 - **Pushing to `main` publishes to production.** There is no staging site. Build and test first.
-- Work on a branch and show Radley first. Push to `main` only after he says yes.
+- Ship straight to `main` once it builds and the checks pass. No preview or sign-off: Radley finds out what was made by playing it on the live site. That surprise is part of the concept.
 - Keep commit messages short and human.
 - To confirm a deploy, wait until https://grafikremix.github.io/Playground/version.json matches the pushed commit.
 - To roll back, revert the commit on `main` and push.
