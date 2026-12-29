@@ -353,6 +353,28 @@ export const experiments = [
       },
     ],
   },
+  {
+    slug: 'honor-bound',
+    title: 'honor bound',
+    blurb: 'Eight banners. One scout each. Last army standing.',
+    prompt:
+      'I want to work on idea 14. The game format is advanced warfare but the theme and style is more like age of empires. I want a turn based combat game on randomized maps in which the terrain dictates various battle scenarios. The objective is to destroy all enemy units. Each team starts with one scout and can capture various outposts. Outposts produce income to unlock different troop types and skills. Various troop types counter other troops and terrains. Each game should be randomized and there should be eight factions to choose from with unique units and play styles - feudal Japan, Ancient Rome, British knights, Persian warriors, Nordic Vikings, and Greek Spartans, Mongolian horselords, and Chinese warrior monks. Each faction should have a unique skill tree to enhance combat and/or economy. Skill points are awarded from various experience collected in game - similar to polytopia monument reward system. Use games like advanced warfare, age of empires, polytopia, and civilization to inform the play style, tone, gameplay, setting, word building, and game mechanics for idea 14 which I will call “Honor Bound” by Ryan Dioso',
+    author: 'Ryan Dioso',
+    date: '2026-12-28',
+    model: 'Claude Opus 5.6',
+    hint: '',
+    full: true,
+    stillWait: 1200,
+    crop: { x: 0.5, y: 0.5, z: 1.02 },
+    credits: [
+      {
+        label: 'Sound',
+        name: 'plinkfx',
+        author: 'Maximilian Feix',
+        href: 'https://github.com/maximilianfeix/plinkfx',
+      },
+    ],
+  },
 ]
 
 export const specimens = experiments.map((e, i) => ({

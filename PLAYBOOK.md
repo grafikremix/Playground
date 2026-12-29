@@ -17,7 +17,7 @@ Read `src/experiments.js`, `src/boot.js` and `src/styles.css` before changing an
 - One edit maximum. An edited idea keeps both versions playable.
 - Bug fixes, polish and clean redos are not the edit when Radley says so. Never add an edit, toggle or `Edited` badge unless he calls it the edit. If he hasn't said which it is, ask.
 - Never change an idea's number. Number = array position + 1, so append new ideas at the end. The homepage shows newest first.
-- Author defaults to Radley. Guests so far: Vanessa, Trish.
+- Author defaults to Radley. Guests so far: Vanessa, Trish, Ryan Dioso.
 - `model` is the model that actually built it. Never guess or copy it from the entry above.
 - There is no roadmap. Don't invent one.
 
